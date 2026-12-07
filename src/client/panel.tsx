@@ -2,16 +2,17 @@
  * The Run scripts panel: a workspace picker, a repository tree, one run control
  * per script, recent commands, and a keyboard model built on arrows.
  *
- * Keyboard model: the tree is one flat chain of rows (repository header, package
- * header, script) with a roving tabindex, so Tab enters and leaves it once.
- * Arrows move along the chain, Left/Right collapse and expand, Enter runs a
- * script or toggles a group, and Escape collapses the current repository.
+ * Keyboard model: the tree is one flat chain of rows (repository header, recent
+ * command, package header, script) with a roving tabindex, so Tab enters and
+ * leaves it once. Arrows move along the chain, Left/Right collapse and expand,
+ * Enter runs a script or toggles a group, and Escape collapses the repository.
  */
 import * as React from 'react'
 import type { PackageEntry, RepoEntry, ScanResult, ScriptEntry } from '../protocol.ts'
 import { ChevronDown, ChevronRight, EyeGlyph, PlayGlyph, TrashGlyph } from './icons.tsx'
 import {
-  buildRowChain, firstRow, hasRow, lastRow, packageKey, rowKey, stepRow, type Row,
+  buildRowChain, firstRow, hasRow, lastRow, packageKey, recentPairs, rowKey, stepRow,
+  type Row, type ScriptPair,
 } from './rows.ts'
 import {
   hiddenRepos, lastWorkspace, recentRuns, removeRecentRun, setHiddenRepos, type RecentEntry,
@@ -20,12 +21,6 @@ import { Dialog } from './dialog.tsx'
 import { shortcutKeys, subscribeShortcutKeys } from './shortcut.ts'
 import { store, type Notice, type StoreState } from './store.ts'
 import type { PanelProps, Translate } from './types.ts'
-
-/** One script and the package it belongs to. */
-interface ScriptPair {
-  readonly pkg: PackageEntry
-  readonly script: ScriptEntry
-}
 
 /** Localize one store notice. */
 function noticeText(notice: Notice, t: Translate): string {
@@ -72,22 +67,6 @@ function filterRepos(scan: ScanResult | null, query: string): RepoEntry[] {
     if (packages.length > 0) repos.push({ ...repo, packages })
   }
   return repos
-}
-
-/** Recent commands of one repository that still exist in the scan. */
-function recentsOf(repo: RepoEntry, recent: readonly RecentEntry[]): ScriptPair[] {
-  const found: ScriptPair[] = []
-  for (const entry of recent) {
-    if (entry.repoRelPath !== repo.relPath) continue
-    if (found.length >= 6) break
-    const pkg = repo.packages.find(candidate => candidate.relPath === entry.packageRelPath)
-    if (pkg === undefined) continue
-    const script = pkg.scripts.find(candidate => candidate.name === entry.script)
-    if (script === undefined) continue
-    if (found.some(item => item.pkg.relPath === pkg.relPath && item.script.name === script.name)) continue
-    found.push({ pkg, script })
-  }
-  return found
 }
 
 /** Every script of one repository, in visual order. */
@@ -180,13 +159,19 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
     () => (searching ? repos : repos.filter(repo => !hidden.includes(repo.relPath))),
     [repos, hidden, searching],
   )
+  const recent = React.useMemo(() => (root === null ? [] : recentRuns(root)), [root, state.recentRevision])
   const chain = React.useMemo(
-    () => buildRowChain({ repos: visibleRepos, expandedRepos: expanded, collapsedPackages, searching }),
-    [visibleRepos, expanded, collapsedPackages, searching],
+    () => buildRowChain({
+      repos: visibleRepos,
+      expandedRepos: expanded,
+      collapsedPackages,
+      searching,
+      recent,
+    }),
+    [visibleRepos, expanded, collapsedPackages, searching, recent],
   )
   const head = firstRow(chain)
   const tabbable = hasRow(chain, focused) ? focused : (head === null ? null : rowKey(head))
-  const recent = React.useMemo(() => (root === null ? [] : recentRuns(root)), [root, state.recentRevision])
   const allRepos = state.scan?.repos ?? []
   const unhiddenCount = allRepos.filter(repo => !hidden.includes(repo.relPath)).length
   const transientNotice = state.notice !== null
@@ -239,7 +224,7 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
       setFocused(rowKey({ kind: 'repo', repoRelPath: repo.relPath }))
       return
     }
-    const child = chainAfter(repo, collapsedPackages, searching)
+    const child = chainAfter(repo, collapsedPackages, searching, recent)
     if (child !== null) setFocused(child)
   }
 
@@ -336,6 +321,12 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
           return
         }
         event.preventDefault()
+        // A Recent row is a shortcut to a script further down: its parent is the
+        // repository header, not the package that owns the script.
+        if (row.kind === 'recent') {
+          setFocused(rowKey({ kind: 'repo', repoRelPath: row.repoRelPath }))
+          return
+        }
         {
           const repo = visibleRepos.find(candidate => candidate.relPath === row.repoRelPath)
           const multi = (repo?.packages.length ?? 0) > 1
@@ -346,17 +337,23 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
         return
       }
       case 'Enter':
-      case ' ':
-        if (row.kind === 'script') {
-          event.preventDefault()
+      case ' ': {
+        event.preventDefault()
+        if (row.kind === 'repo') {
           const repo = visibleRepos.find(candidate => candidate.relPath === row.repoRelPath)
-          const pkg = repo?.packages.find(candidate => candidate.relPath === row.packageRelPath)
-          const script = pkg?.scripts.find(candidate => candidate.name === row.script)
-          if (pkg !== undefined && script !== undefined) launch(row.repoRelPath, pkg, script)
+          if (repo !== undefined) toggleRepo(repo)
           return
         }
-        // Group rows are real buttons: their own click handles Enter and Space.
+        if (row.kind === 'package') {
+          togglePackage(row.repoRelPath, row.packageRelPath)
+          return
+        }
+        const repo = visibleRepos.find(candidate => candidate.relPath === row.repoRelPath)
+        const pkg = repo?.packages.find(candidate => candidate.relPath === row.packageRelPath)
+        const script = pkg?.scripts.find(candidate => candidate.name === row.script)
+        if (pkg !== undefined && script !== undefined) launch(row.repoRelPath, pkg, script)
         return
+      }
       case 'Escape': {
         if (row.kind === 'repo') return
         event.preventDefault()
@@ -638,7 +635,21 @@ function chainAfter(
   repo: RepoEntry,
   collapsedPackages: readonly string[],
   searching: boolean,
+  recent: readonly RecentEntry[],
 ): string | null {
+  // The Recent block is the first thing an open repository shows, so it owns the
+  // first focus slot when it has entries.
+  if (!searching) {
+    const first = recentPairs(repo, recent)[0]
+    if (first !== undefined) {
+      return rowKey({
+        kind: 'recent',
+        repoRelPath: repo.relPath,
+        packageRelPath: first.pkg.relPath,
+        script: first.script.name,
+      })
+    }
+  }
   const multi = repo.packages.length > 1
   for (const pkg of repo.packages) {
     if (pkg.scripts.length === 0) continue
@@ -743,13 +754,13 @@ function renderRows(input: RenderRowsInput): React.ReactNode[] {
     const open = input.searching || input.expanded.includes(repo.relPath)
     const count = allScripts(repo).length
     const showRecents = open && !input.searching
-    const recents = showRecents ? recentsOf(repo, input.recents) : []
+    const recents = showRecents ? recentPairs(repo, input.recents) : []
     const bodyId = `drs-repo-body-${repo.relPath === '' ? 'root' : repo.relPath.replace(/[^\w-]+/gu, '-')}`
 
     nodes.push(React.createElement('div', { key: `repo-${repo.relPath}`, className: 'drs-repo' },
       React.createElement('div', { className: 'drs-repo-head' },
-        React.createElement('button', {
-          type: 'button',
+        React.createElement('div', {
+          role: 'button',
           className: 'drs-repo-toggle',
           'data-row-key': repoKeyValue,
           tabIndex: input.tabbable === repoKeyValue ? 0 : -1,
@@ -814,8 +825,8 @@ function renderPackages(input: RenderRowsInput, repo: RepoEntry): React.ReactNod
     })
     groups.push(React.createElement('div', { key: pkg.relPath, className: 'drs-pkg' },
       multi
-        ? React.createElement('button', {
-          type: 'button',
+        ? React.createElement('div', {
+          role: 'button',
           className: 'drs-pkg-head',
           'data-row-key': packageKeyValue,
           tabIndex: input.tabbable === packageKeyValue ? 0 : -1,
@@ -891,6 +902,13 @@ function renderRecentRow(
   item: ScriptPair,
 ): React.ReactElement {
   const { t, state } = input
+  const row: Extract<Row, { kind: 'recent' }> = {
+    kind: 'recent',
+    repoRelPath: repo.relPath,
+    packageRelPath: item.pkg.relPath,
+    script: item.script.name,
+  }
+  const key = rowKey(row)
   const running = isRunning(state, {
     kind: 'script',
     repoRelPath: repo.relPath,
@@ -898,8 +916,13 @@ function renderRecentRow(
     script: item.script.name,
   })
   return React.createElement('div', {
-    key: `recent-${item.pkg.relPath}-${item.script.name}`,
+    key,
     className: 'drs-script drs-script-recent',
+    'data-row-key': key,
+    'data-focused': input.focused === key,
+    tabIndex: input.tabbable === key ? 0 : -1,
+    'aria-label': `${item.script.name} — ${item.script.command}`,
+    onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => input.onKeyDown(event, row),
   },
   React.createElement('button', {
     type: 'button',

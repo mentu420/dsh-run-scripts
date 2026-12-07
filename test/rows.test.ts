@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { PackageEntry, RepoEntry } from '../src/protocol.ts'
 import {
-  buildRowChain, firstRow, hasRow, indexOfRow, lastRow, packageKey, rowKey, stepRow,
+  buildRowChain, firstRow, hasRow, indexOfRow, lastRow, packageKey, recentPairs, rowKey, stepRow,
 } from '../src/client/rows.ts'
 
 /** Build one package with the given script names. */
@@ -21,6 +21,11 @@ function pkg(relPath: string, scripts: string[]): PackageEntry {
 /** Build one repository. */
 function repo(relPath: string, packages: PackageEntry[]): RepoEntry {
   return { name: relPath === '' ? 'root' : relPath, relPath, dir: `/repo/${relPath}`, packages }
+}
+
+/** Build one package with N generated script names. */
+function pkgWithN(relPath: string, count: number): PackageEntry {
+  return pkg(relPath, Array.from({ length: count }, (_, index) => `s${String(index)}`))
 }
 
 /** The two-repository fixture used by most cases. */
@@ -139,5 +144,95 @@ describe('movement', () => {
     assert.equal(firstRow(empty), null)
     assert.equal(lastRow(empty), null)
     assert.equal(hasRow(empty, 'repo\u0000x'), false)
+  })
+})
+describe('recent rows', () => {
+  /** Recent commands of the fixture monorepo, newest first. */
+  const recent = [
+    { repoRelPath: 'marketing', packageRelPath: 'apps/web', script: 'dev', at: 3 },
+    { repoRelPath: 'marketing', packageRelPath: '', script: 'build', at: 2 },
+    { repoRelPath: 'plain', packageRelPath: '', script: 'lint', at: 1 },
+  ]
+
+  test('recent commands sit directly under an open repository header', () => {
+    const chain = buildRowChain({
+      repos: [MONOREPO],
+      expandedRepos: ['marketing'],
+      collapsedPackages: [],
+      searching: false,
+      recent,
+    })
+    assert.deepEqual(keys(chain).slice(0, 4), [
+      'repo\u0000marketing',
+      'recent\u0000marketing\u0000apps/web\u0000dev',
+      'recent\u0000marketing\u0000\u0000build',
+      'package\u0000marketing\u0000',
+    ])
+  })
+
+  test('a closed repository contributes no recent rows', () => {
+    const chain = buildRowChain({
+      repos: [MONOREPO],
+      expandedRepos: [],
+      collapsedPackages: [],
+      searching: false,
+      recent,
+    })
+    assert.deepEqual(keys(chain), ['repo\u0000marketing'])
+  })
+
+  test('searching hides the recent block because packages render open', () => {
+    const chain = buildRowChain({
+      repos: [MONOREPO],
+      expandedRepos: ['marketing'],
+      collapsedPackages: [],
+      searching: true,
+      recent,
+    })
+    assert.equal(hasRow(chain, 'recent\u0000marketing\u0000apps/web\u0000dev'), false)
+    assert.equal(hasRow(chain, 'script\u0000marketing\u0000apps/web\u0000dev'), true)
+  })
+
+  test('recent rows are reachable with the arrow keys', () => {
+    const chain = buildRowChain({
+      repos: [MONOREPO],
+      expandedRepos: ['marketing'],
+      collapsedPackages: [],
+      searching: false,
+      recent,
+    })
+    const first = stepRow(chain, 'repo\u0000marketing', 1)
+    assert.equal(rowKey(first as never), 'recent\u0000marketing\u0000apps/web\u0000dev')
+    const second = stepRow(chain, rowKey(first as never), 1)
+    assert.equal(rowKey(second as never), 'recent\u0000marketing\u0000\u0000build')
+    const back = stepRow(chain, rowKey(second as never), -1)
+    assert.equal(rowKey(back as never), 'recent\u0000marketing\u0000apps/web\u0000dev')
+  })
+
+  test('recentPairs filters by repository, de-duplicates and skips unknown scripts', () => {
+    const pairs = recentPairs(MONOREPO, [
+      { repoRelPath: 'marketing', packageRelPath: 'apps/web', script: 'dev', at: 5 },
+      { repoRelPath: 'marketing', packageRelPath: 'apps/web', script: 'dev', at: 4 },
+      { repoRelPath: 'marketing', packageRelPath: 'apps/gone', script: 'dev', at: 3 },
+      { repoRelPath: 'marketing', packageRelPath: '', script: 'absent', at: 2 },
+      { repoRelPath: 'plain', packageRelPath: '', script: 'start', at: 1 },
+      { repoRelPath: 'marketing', packageRelPath: 'apps/admin', script: 'dev', at: 0 },
+    ])
+    assert.deepEqual(pairs.map(pair => [pair.pkg.relPath, pair.script.name]), [
+      ['apps/web', 'dev'],
+      ['apps/admin', 'dev'],
+    ])
+  })
+
+  test('recentPairs caps the block at six entries', () => {
+    const pkg = pkgWithN('apps/many', 10)
+    const repo = { ...MONOREPO, packages: [pkg] }
+    const entries = Array.from({ length: 10 }, (_, index) => ({
+      repoRelPath: repo.relPath,
+      packageRelPath: pkg.relPath,
+      script: `s${String(index)}`,
+      at: index,
+    }))
+    assert.equal(recentPairs(repo, entries).length, 6)
   })
 })
