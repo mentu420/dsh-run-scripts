@@ -37,9 +37,12 @@ export function PlayGlyph(): React.ReactElement {
   return glyph(12, React.createElement('path', { d: 'M5.5 3.6 11 8l-5.5 4.4z' }), true)
 }
 
-/** Stop square. */
-export function StopGlyph(): React.ReactElement {
-  return glyph(12, React.createElement('rect', { x: 4, y: 4, width: 8, height: 8, rx: 1.4 }), true)
+/** Restart: a clockwise arrow, used to relaunch a running script. */
+export function RestartGlyph(): React.ReactElement {
+  return glyph(12, [
+    React.createElement('path', { key: 'arc', d: 'M12.4 7a5.2 5.2 0 1 1-5.2-5.2c1.45 0 2.84.58 3.87 1.62L12.4 4.77' }),
+    React.createElement('path', { key: 'head', d: 'M12.4 2.2v2.9h-2.9' }),
+  ])
 }
 
 /** Close glyph. */

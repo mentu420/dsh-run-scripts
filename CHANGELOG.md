@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The card row's stop control is now a restart control: it relaunches the same script in the same package after the previous process group exits.
 - The run card is pinned to the conversation's top-right corner and follows the right column; it no longer covers the composer's send button. Minimising leaves only an icon and the running count.
 - The keyboard model is arrow-only: `↑`/`↓` walk the rows, `←`/`→` collapse and expand, `Enter` runs or toggles, `Esc` closes the repository. Tab only enters and leaves the tree.
 - Package groups inside a multi-app repository are collapsible.
