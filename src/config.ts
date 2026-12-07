@@ -52,3 +52,74 @@ export const Config: Schema<RunScriptsConfig> = Schema.object({
   retainFinishedSeconds: Schema.natural().min(0).max(3600).default(60)
     .description('How long a finished run stays visible to the browser half.'),
 })
+/** How one configuration field is validated when the browser half writes it. */
+type FieldSpec =
+  | { readonly kind: 'int'; readonly min: number; readonly max: number }
+  | { readonly kind: 'bool' }
+  | { readonly kind: 'enum'; readonly values: readonly string[] }
+
+/** Every writable field, with the bounds the schema declares. */
+export const CONFIG_FIELDS: Readonly<Record<keyof RunScriptsConfig, FieldSpec>> = {
+  scanDepth: { kind: 'int', min: 1, max: 10 },
+  maxRepos: { kind: 'int', min: 1, max: 500 },
+  maxPackagesPerRepo: { kind: 'int', min: 1, max: 1000 },
+  maxScriptsPerPackage: { kind: 'int', min: 1, max: 2000 },
+  maxConcurrentRuns: { kind: 'int', min: 1, max: 16 },
+  maxRetainedRuns: { kind: 'int', min: 1, max: 100 },
+  includeNonGitFolders: { kind: 'bool' },
+  packageManager: { kind: 'enum', values: ['auto', 'npm', 'pnpm', 'yarn', 'bun'] },
+  scanTimeoutMs: { kind: 'int', min: 1000, max: 120000 },
+  scanCacheSeconds: { kind: 'int', min: 0, max: 600 },
+  retainFinishedSeconds: { kind: 'int', min: 0, max: 3600 },
+}
+
+/** Outcome of checking one browser-submitted configuration change. */
+export type ConfigPatchResult =
+  | { readonly ok: true; readonly value: Partial<RunScriptsConfig> }
+  | { readonly ok: false; readonly message: string }
+
+/** Answer whether a value is a known field name. */
+function isConfigKey(key: string): key is keyof RunScriptsConfig {
+  return Object.hasOwn(CONFIG_FIELDS, key)
+}
+
+/**
+ * Validate a partial configuration sent by the browser half.
+ *
+ * Unknown keys and out-of-range values are refused instead of being written, so
+ * a bad form submission can never leave the profile with a half-applied config.
+ * @param patch - the raw, untrusted body fields.
+ * @returns the accepted subset, or the first problem found.
+ */
+export function validateConfigPatch(patch: Record<string, unknown>): ConfigPatchResult {
+  const accepted: Partial<Record<keyof RunScriptsConfig, unknown>> = {}
+  for (const [key, raw] of Object.entries(patch)) {
+    if (!isConfigKey(key)) return { ok: false, message: `unknown configuration key "${key}"` }
+    const spec = CONFIG_FIELDS[key]
+    switch (spec.kind) {
+      case 'int': {
+        if (typeof raw !== 'number' || !Number.isInteger(raw)) {
+          return { ok: false, message: `${key} must be an integer` }
+        }
+        if (raw < spec.min || raw > spec.max) {
+          return { ok: false, message: `${key} must be between ${String(spec.min)} and ${String(spec.max)}` }
+        }
+        accepted[key] = raw
+        break
+      }
+      case 'bool': {
+        if (typeof raw !== 'boolean') return { ok: false, message: `${key} must be true or false` }
+        accepted[key] = raw
+        break
+      }
+      case 'enum': {
+        if (typeof raw !== 'string' || !spec.values.includes(raw)) {
+          return { ok: false, message: `${key} must be one of ${spec.values.join(', ')}` }
+        }
+        accepted[key] = raw
+        break
+      }
+    }
+  }
+  return { ok: true, value: accepted as Partial<RunScriptsConfig> }
+}

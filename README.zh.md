@@ -17,11 +17,16 @@
 
 ## 安装
 
+npm 上发布之后可以直接：
+
 ```sh
 dsh plugin add dsh-run-scripts
 ```
 
-重启 DeepSeek Harness，在侧栏打开**运行脚本**。
+在此之前，用本地目录安装：**插件** → **添加插件** → 选择本目录。profile 会链接这个 checkout，
+所以这里 `npm run build` 的产物就是运行中的应用加载的代码。
+
+然后重载窗口，在侧栏打开**运行脚本**。
 
 需要 DeepSeek Harness `>=0.2.1 <0.3.0`，Node.js 24 或更高版本。
 
@@ -35,7 +40,8 @@ dsh plugin add dsh-run-scripts
 
 ## 配置
 
-profile 的 `cordis.patch.yml` 里这一行接受以下配置：
+**插件** → **运行脚本** → **配置** 可以直接改常用项；保存会写入 profile 并重新加载插件，
+正在运行的脚本会停止。同样的配置项，手动改 profile 时是：
 
 | 配置项 | 默认值 | 说明 |
 | --- | --- | --- |

@@ -2,7 +2,12 @@
 
 ## Unreleased
 
-- The card row's stop control is now a restart control: it relaunches the same script in the same package after the previous process group exits.
+- The card's middle control restarts a running script instead of stopping it: the
+  old process group exits, then the same command launches again.
+- The bundle page offers **Configure** (`plugins.bundle.config`): the everyday
+  options are editable in place, written through the profile's config editor, and
+  read-only with a `cordis.patch.yml` hint when the profile cannot write.
+- README documents the local install path while the npm release is pending.
 - The run card is pinned to the conversation's top-right corner and follows the right column; it no longer covers the composer's send button. Minimising leaves only an icon and the running count.
 - The keyboard model is arrow-only: `↑`/`↓` walk the rows, `←`/`→` collapse and expand, `Enter` runs or toggles, `Esc` closes the repository. Tab only enters and leaves the tree.
 - Package groups inside a multi-app repository are collapsible.

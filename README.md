@@ -17,11 +17,17 @@ Run the `package.json` scripts of every Git repository in your DeepSeek Harness 
 
 ## Install
 
+From npm, once the package is published:
+
 ```sh
 dsh plugin add dsh-run-scripts
 ```
 
-Then restart DeepSeek Harness and open **Run scripts** in the sidebar.
+Until then, install the checkout directly: **Plugins** → **Add plugin** → choose
+this directory. The profile links the checkout, so `npm run build` here is what
+the running app serves.
+
+Then reload the window and open **Run scripts** in the sidebar.
 
 This bundle needs DeepSeek Harness `>=0.2.1 <0.3.0` and Node.js 24 or newer.
 
@@ -35,7 +41,9 @@ This bundle needs DeepSeek Harness `>=0.2.1 <0.3.0` and Node.js 24 or newer.
 
 ## Configuration
 
-The plugin row in your profile's `cordis.patch.yml` accepts:
+**Plugins** → **Run scripts** → **Configure** edits the everyday options in
+place; a save is written to the profile and reloads the plugin, which stops any
+running script. The same options, for editing the profile by hand, are:
 
 | Option | Default | Meaning |
 | --- | --- | --- |

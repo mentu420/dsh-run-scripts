@@ -1,7 +1,7 @@
 /** Thin JSON client over this plugin's Host routes. */
 import { ROUTE_PREFIX } from '../route.ts'
 import type {
-  RouteResult, RunSummary, ScanResult, StateSnapshot,
+  ConfigSnapshot, JsonConfigValue, RouteResult, RunSummary, ScanResult, StateSnapshot,
 } from '../protocol.ts'
 
 /** One refused request, carrying the Host's error code. */
@@ -94,5 +94,21 @@ export function closeRun(id: string): Promise<{ closed: true }> {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ id }),
+  })
+}
+/** Read the live plugin configuration and whether this profile can write it. */
+export function fetchConfig(): Promise<ConfigSnapshot> {
+  return call<ConfigSnapshot>('/config')
+}
+
+/**
+ * Persist a configuration change.
+ * @param patch - only the fields the user changed.
+ */
+export function saveConfig(patch: Record<string, JsonConfigValue>): Promise<{ saved: true }> {
+  return call<{ saved: true }>('/config/save', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(patch),
   })
 }

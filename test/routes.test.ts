@@ -93,7 +93,7 @@ describe('registerRoutes', { skip: !hasNpm }, () => {
 
   test('registers every route under one prefix', () => {
     const paths = [...routes.keys()].sort()
-    assert.equal(paths.length, 5)
+    assert.equal(paths.length, 7)
     for (const route of paths) assert.match(route, /^\/api\/plugins\/dsh-run-scripts\//u)
   })
 
@@ -202,5 +202,70 @@ describe('registerRoutes', { skip: !hasNpm }, () => {
     const { status, body } = await call(routes, '/runs/stop', { id: 'run-missing' })
     assert.equal(status, 404)
     assert.equal((body as { error: { code: string } }).error.code, 'run-not-found')
+  })
+})
+describe('configuration routes', { skip: !hasNpm }, () => {
+  let root = ''
+  let routes: Map<string, CapturedRoute>
+  let runs: RunManager
+  let saved: Record<string, unknown> | null
+
+  before(async () => {
+    root = await realpath(await tempDirectory())
+    await markGit(root, 'alpha')
+    await writeManifest(root, 'alpha', { ping: 'node -e "console.log(\'pong\')"' })
+    const captured = captureFetch()
+    routes = captured.routes
+    runs = new RunManager(testConfig())
+    saved = null
+    registerRoutes({
+      config: testConfig({ scanDepth: 3, packageManager: 'pnpm' }),
+      runs,
+      workspaces: () => [{ id: 'w1', title: 'Workspace', path: root }],
+      fetch: captured.fetch,
+      saveConfig: async (patch) => { saved = { ...patch } },
+    })
+  })
+
+  after(async () => {
+    runs.dispose()
+    await removeDirectory(root)
+  })
+
+  test('reports the live values and that they are writable', async () => {
+    const { status, body } = await call(routes, '/config', undefined, 'GET')
+    assert.equal(status, 200)
+    const envelope = body as { ok: true; value: { values: Record<string, unknown>; editable: boolean } }
+    assert.equal(envelope.value.editable, true)
+    assert.equal(envelope.value.values.scanDepth, 3)
+    assert.equal(envelope.value.values.packageManager, 'pnpm')
+    assert.equal(envelope.value.values.maxConcurrentRuns, 4)
+  })
+
+  test('writes only the submitted fields', async () => {
+    const { status } = await call(routes, '/config/save', { scanDepth: 5, maxRepos: 120 })
+    assert.equal(status, 200)
+    assert.deepEqual(saved, { scanDepth: 5, maxRepos: 120 })
+  })
+
+  test('refuses an unknown key instead of writing it', async () => {
+    saved = null
+    const { status, body } = await call(routes, '/config/save', { mystery: 1 })
+    assert.equal(status, 400)
+    assert.equal((body as { error: { code: string } }).error.code, 'bad-request')
+    assert.equal(saved, null)
+  })
+
+  test('refuses an out-of-range value', async () => {
+    saved = null
+    const { status, body } = await call(routes, '/config/save', { scanDepth: 99 })
+    assert.equal(status, 400)
+    assert.match((body as { error: { message: string } }).error.message, /between/u)
+    assert.equal(saved, null)
+  })
+
+  test('refuses an empty change', async () => {
+    const { status } = await call(routes, '/config/save', {})
+    assert.equal(status, 400)
   })
 })
