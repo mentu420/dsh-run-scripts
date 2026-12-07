@@ -1,1 +1,1 @@
-![Run scripts panel: repository accordion on the left, one floating run card on the right](preview.svg)
+![The Run scripts panel with a filtered repository list and its scripts](screenshots/panel.png)
