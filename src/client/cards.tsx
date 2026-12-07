@@ -10,7 +10,7 @@
 import * as React from 'react'
 import type { RunSummary } from '../protocol.ts'
 import {
-  CloseGlyph, MinimizeGlyph, PreviewGlyph, RestoreGlyph, RunScriptsIcon, StopGlyph,
+  CloseGlyph, MinimizeGlyph, PreviewGlyph, RestartGlyph, RestoreGlyph, RunScriptsIcon,
 } from './icons.tsx'
 import { store } from './store.ts'
 import type { PanelProps, Translate } from './types.ts'
@@ -70,10 +70,10 @@ function renderRow(run: RunSummary, t: Translate, commandKey: boolean): React.Re
     React.createElement('button', {
       type: 'button',
       className: 'drs-icon-btn',
-      title: t('action.stop'),
-      'aria-label': `${t('action.stop')} ${run.script}`,
-      onClick: () => { void store.stop(run.id) },
-    }, React.createElement(StopGlyph)),
+      title: t('action.restart'),
+      'aria-label': `${t('action.restart')} ${run.script}`,
+      onClick: () => { void store.restart(run) },
+    }, React.createElement(RestartGlyph)),
     React.createElement('button', {
       type: 'button',
       className: 'drs-icon-btn',

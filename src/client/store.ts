@@ -72,6 +72,9 @@ export interface StoreState {
   readonly minimized: boolean
 }
 
+/** How long a restart waits for the previous process group to exit. */
+const RESTART_GRACE_MS = 400
+
 /** Poll interval while something runs. */
 const ACTIVE_POLL_MS = 1000
 /** Poll interval while nothing runs. */
@@ -112,6 +115,8 @@ export class RunScriptsStore {
 
   private readonly listeners = new Set<() => void>()
   private readonly starting = new Set<string>()
+  /** Absolute launch target of each run started in this page, for restarts. */
+  private readonly launches = new Map<string, { root: string; packageDir: string }>()
   /** False until the first run table arrived; that answer is a baseline, not a change. */
   private hydrated = false
   private attached = 0
@@ -184,6 +189,9 @@ export class RunScriptsStore {
       this.hydrated = true
       const changed = baseline ? [] : terminalTransitions(this.state.runs, snapshot.runs)
       const newest = changed.sort((left, right) => (right.endedAt ?? 0) - (left.endedAt ?? 0))[0]
+      // Drop launch targets for runs the Host has already forgotten.
+      const live = new Set(snapshot.runs.map(run => run.id))
+      for (const id of [...this.launches.keys()]) if (!live.has(id)) this.launches.delete(id)
       const failure = newest?.status === 'failed'
         ? {
           repoName: newest.repoName,
@@ -296,6 +304,7 @@ export class RunScriptsStore {
     }
     try {
       const run = await startRun(input)
+      this.launches.set(run.id, { root: input.root, packageDir: input.packageDir })
       const others = this.state.runs.filter(item => item.id !== run.id)
       pushRecentRun(input.root, {
         repoRelPath: labels.repoRelPath,
@@ -332,10 +341,64 @@ export class RunScriptsStore {
   async close(id: string): Promise<void> {
     try {
       await closeRun(id)
+      this.launches.delete(id)
       this.patch({ runs: this.state.runs.filter(run => run.id !== id) })
     } catch (error) {
       this.fail(error)
     }
+  }
+
+  /**
+   * Stop one run and launch the same script again.
+   * @param run - the running script shown in the card.
+   */
+  async restart(run: RunSummary): Promise<void> {
+    const target = this.launchTargetOf(run)
+    if (target === null) {
+      this.fail(new ApiError('bad-request', 'no workspace to relaunch that script in'))
+      return
+    }
+    const key = `restart\u0000${run.id}`
+    if (!this.beginStart(key)) return
+    try {
+      await closeRun(run.id)
+      this.launches.delete(run.id)
+      this.patch({ runs: this.state.runs.filter(item => item.id !== run.id) })
+      // Give the old process group a moment to release its port before the
+      // replacement asks for the same one.
+      await new Promise<void>(resolve => { setTimeout(resolve, RESTART_GRACE_MS) })
+      const fresh = await startRun({
+        root: target.root,
+        packageDir: target.packageDir,
+        script: run.script,
+      })
+      this.launches.set(fresh.id, target)
+      pushRecentRun(target.root, {
+        repoRelPath: fresh.repoRelPath,
+        packageRelPath: fresh.packageRelPath,
+        script: fresh.script,
+      })
+      this.patch({
+        runs: [fresh, ...this.state.runs],
+        notice: { kind: 'started', script: fresh.script, at: Date.now() },
+        recentRevision: this.state.recentRevision + 1,
+      })
+    } catch (error) {
+      this.fail(error)
+    } finally {
+      this.endStart(key)
+    }
+  }
+
+  /** The absolute launch target of one run, remembered or derived from the active workspace. */
+  private launchTargetOf(run: RunSummary): { root: string; packageDir: string } | null {
+    const remembered = this.launches.get(run.id)
+    if (remembered !== undefined) return remembered
+    const root = this.state.root
+    if (root === null) return null
+    const parts = [root.replace(/[\\/]+$/u, ''), run.repoRelPath, run.packageRelPath]
+      .filter(part => part !== '')
+    return { root, packageDir: parts.join('/') }
   }
 
   /** Flip the card's minimised flag and remember it. */
