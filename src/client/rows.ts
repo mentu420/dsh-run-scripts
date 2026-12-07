@@ -6,13 +6,46 @@
  * tabindex — exactly one row is tabbable — and this module owns the ordering and
  * the movement rules, so both are testable without a DOM.
  */
-import type { RepoEntry } from '../protocol.ts'
+import type { PackageEntry, RepoEntry, ScriptEntry } from '../protocol.ts'
+import type { RecentEntry } from './prefs.ts'
 
 /** One focusable row of the panel. */
 export type Row =
   | { readonly kind: 'repo'; readonly repoRelPath: string }
   | { readonly kind: 'package'; readonly repoRelPath: string; readonly packageRelPath: string }
   | { readonly kind: 'script'; readonly repoRelPath: string; readonly packageRelPath: string; readonly script: string }
+  /** A repeat of a script under the repository's Recent block. */
+  | { readonly kind: 'recent'; readonly repoRelPath: string; readonly packageRelPath: string; readonly script: string }
+
+/** One script and the package that owns it. */
+export interface ScriptPair {
+  readonly pkg: PackageEntry
+  readonly script: ScriptEntry
+}
+
+/** How many recent commands one repository shows. */
+export const MAX_RECENT_ROWS = 6
+
+/**
+ * The recent commands of one repository that still exist in the scan.
+ * @param repo - the repository being rendered.
+ * @param recent - every recent command of the workspace, newest first.
+ * @returns at most {@link MAX_RECENT_ROWS} pairs, de-duplicated by target.
+ */
+export function recentPairs(repo: RepoEntry, recent: readonly RecentEntry[]): ScriptPair[] {
+  const found: ScriptPair[] = []
+  for (const entry of recent) {
+    if (entry.repoRelPath !== repo.relPath) continue
+    if (found.length >= MAX_RECENT_ROWS) break
+    const pkg = repo.packages.find(candidate => candidate.relPath === entry.packageRelPath)
+    if (pkg === undefined) continue
+    const script = pkg.scripts.find(candidate => candidate.name === entry.script)
+    if (script === undefined) continue
+    if (found.some(item => item.pkg.relPath === pkg.relPath && item.script.name === script.name)) continue
+    found.push({ pkg, script })
+  }
+  return found
+}
 
 /** What the chain is built from. */
 export interface ChainInput {
@@ -24,6 +57,8 @@ export interface ChainInput {
   readonly collapsedPackages: readonly string[]
   /** While searching, every repository and package renders open. */
   readonly searching: boolean
+  /** Recent commands of the workspace, newest first. */
+  readonly recent?: readonly RecentEntry[]
 }
 
 /** Stable key of one package inside its repository. */
@@ -37,6 +72,7 @@ export function rowKey(row: Row): string {
     case 'repo': return `repo\u0000${row.repoRelPath}`
     case 'package': return `package\u0000${row.repoRelPath}\u0000${row.packageRelPath}`
     case 'script': return `script\u0000${row.repoRelPath}\u0000${row.packageRelPath}\u0000${row.script}`
+    case 'recent': return `recent\u0000${row.repoRelPath}\u0000${row.packageRelPath}\u0000${row.script}`
   }
 }
 
@@ -47,6 +83,18 @@ export function buildRowChain(input: ChainInput): Row[] {
     rows.push({ kind: 'repo', repoRelPath: repo.relPath })
     const open = input.searching || input.expandedRepos.includes(repo.relPath)
     if (!open) continue
+    // The Recent block sits above the packages and is part of the same chain,
+    // so the arrow keys reach it exactly like a script row.
+    if (!input.searching && input.recent !== undefined) {
+      for (const pair of recentPairs(repo, input.recent)) {
+        rows.push({
+          kind: 'recent',
+          repoRelPath: repo.relPath,
+          packageRelPath: pair.pkg.relPath,
+          script: pair.script.name,
+        })
+      }
+    }
     const multiPackage = repo.packages.length > 1
     for (const pkg of repo.packages) {
       if (pkg.scripts.length === 0) continue
