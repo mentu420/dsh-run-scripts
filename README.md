@@ -4,7 +4,7 @@ English | [中文](README.zh.md)
 
 Run the `package.json` scripts of every Git repository in your DeepSeek Harness workspace, without opening a terminal.
 
-![Run scripts panel and the floating run card](docs/preview.svg)
+![The Run scripts panel: a workspace picker, a repository tree, and a run control on every script](docs/screenshots/panel.png)
 
 ## What it does
 

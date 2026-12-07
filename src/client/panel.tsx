@@ -106,6 +106,13 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
   const [collapsedPackages, setCollapsedPackages] = React.useState<readonly string[]>([])
   const [hidden, setHidden] = React.useState<readonly string[]>([])
   const [focused, setFocused] = React.useState<string | null>(null)
+  /**
+   * Roving-focus ticket. The DOM focus effect below must run only when the
+   * keyboard model explicitly moves focus; deriving it from `focused`/`chain`
+   * made every keystroke in the search box steal focus into the list.
+   */
+  const [focusTicket, setFocusTicket] = React.useState(0)
+  const pendingFocus = React.useRef<string | null>(null)
   const [managing, setManaging] = React.useState(false)
 
   React.useEffect(() => {
@@ -150,7 +157,7 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
     if (state.focusRequest === 0) return
     const first = state.scan?.repos.find(repo => !hidden.includes(repo.relPath))
     if (first === undefined) return
-    setFocused(rowKey({ kind: 'repo', repoRelPath: first.relPath }))
+    moveFocus(rowKey({ kind: 'repo', repoRelPath: first.relPath }))
   }, [state.focusRequest, state.scan, hidden])
 
   const repos = React.useMemo(() => filterRepos(state.scan, query), [state.scan, query])
@@ -202,17 +209,31 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
     setFocused(first === null ? null : rowKey(first))
   }, [chain, focused])
 
-  // Move DOM focus to whatever the keyboard model selected.
+  // Move DOM focus only for an explicit move: `focusTicket` changes, the data
+  // does not. A filtered or collapsed list must never pull focus away from the
+  // control the user is typing in.
   React.useEffect(() => {
-    if (focused === null) return
+    if (focusTicket === 0) return
+    const key = pendingFocus.current
+    if (key === null) return
     const container = containerRef.current
     if (container === null) return
     for (const element of container.querySelectorAll<HTMLElement>('[data-row-key]')) {
-      if (element.dataset.rowKey !== focused) continue
+      if (element.dataset.rowKey !== key) continue
       element.focus()
       return
     }
-  }, [focused, chain, query])
+  }, [focusTicket])
+
+  /**
+   * Move the roving focus and, once the row exists, the DOM focus with it.
+   * @param key - the row to focus, or `null` to forget the current row.
+   */
+  const moveFocus = (key: string | null): void => {
+    pendingFocus.current = key
+    setFocused(key)
+    setFocusTicket(ticket => ticket + 1)
+  }
 
   /** Open or close one repository, keeping focus inside it. */
   const toggleRepo = (repo: RepoEntry, open?: boolean): void => {
@@ -221,11 +242,11 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
       ? [...current.filter(item => item !== repo.relPath), repo.relPath]
       : current.filter(item => item !== repo.relPath)))
     if (!next) {
-      setFocused(rowKey({ kind: 'repo', repoRelPath: repo.relPath }))
+      moveFocus(rowKey({ kind: 'repo', repoRelPath: repo.relPath }))
       return
     }
     const child = chainAfter(repo, collapsedPackages, searching, recent)
-    if (child !== null) setFocused(child)
+    if (child !== null) moveFocus(child)
   }
 
   /** Open or close one package group. */
@@ -235,7 +256,7 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
     setCollapsedPackages(current => (next
       ? current.filter(item => item !== key)
       : [...current, key]))
-    setFocused(rowKey({ kind: 'package', repoRelPath, packageRelPath: pkgRelPath }))
+    moveFocus(rowKey({ kind: 'package', repoRelPath, packageRelPath: pkgRelPath }))
   }
 
   /** Launch one script, ignoring a second request while the first is in flight. */
@@ -263,7 +284,7 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
     commitHidden([...hidden, repo.relPath])
     if (!lost) return
     const first = remaining[0]
-    setFocused(first === undefined ? null : rowKey({ kind: 'repo', repoRelPath: first.relPath }))
+    moveFocus(first === undefined ? null : rowKey({ kind: 'repo', repoRelPath: first.relPath }))
   }
 
   /** Handle every arrow/activation key for one row. */
@@ -271,7 +292,7 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
     if (event.repeat) return
     const move = (delta: number): void => {
       const next = stepRow(chain, rowKey(row), delta)
-      if (next !== null) setFocused(rowKey(next))
+      if (next !== null) moveFocus(rowKey(next))
     }
     switch (event.key) {
       case 'ArrowDown':
@@ -285,13 +306,13 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
       case 'Home': {
         event.preventDefault()
         const first = firstRow(chain)
-        if (first !== null) setFocused(rowKey(first))
+        if (first !== null) moveFocus(rowKey(first))
         return
       }
       case 'End': {
         event.preventDefault()
         const last = lastRow(chain)
-        if (last !== null) setFocused(rowKey(last))
+        if (last !== null) moveFocus(rowKey(last))
         return
       }
       case 'ArrowRight': {
@@ -324,13 +345,13 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
         // A Recent row is a shortcut to a script further down: its parent is the
         // repository header, not the package that owns the script.
         if (row.kind === 'recent') {
-          setFocused(rowKey({ kind: 'repo', repoRelPath: row.repoRelPath }))
+          moveFocus(rowKey({ kind: 'repo', repoRelPath: row.repoRelPath }))
           return
         }
         {
           const repo = visibleRepos.find(candidate => candidate.relPath === row.repoRelPath)
           const multi = (repo?.packages.length ?? 0) > 1
-          setFocused(multi
+          moveFocus(multi
             ? rowKey({ kind: 'package', repoRelPath: row.repoRelPath, packageRelPath: row.packageRelPath })
             : rowKey({ kind: 'repo', repoRelPath: row.repoRelPath }))
         }
@@ -421,6 +442,7 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
       placeholder: t('search.placeholder'),
       'aria-label': t('search.placeholder'),
       onChange: (event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value),
+      onFocus: () => setFocused(null),
       onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => {
         if (event.key === 'Escape') {
           event.preventDefault()
@@ -430,7 +452,7 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
         if (event.key === 'ArrowDown') {
           event.preventDefault()
           const first = firstRow(chain)
-          if (first !== null) setFocused(rowKey(first))
+          if (first !== null) moveFocus(rowKey(first))
         }
       },
     }),
@@ -445,7 +467,7 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
       className: 'drs-btn',
       onClick: () => {
         setExpanded([])
-        setFocused(visibleRepos[0] === undefined
+        moveFocus(visibleRepos[0] === undefined
           ? null
           : rowKey({ kind: 'repo', repoRelPath: visibleRepos[0].relPath }))
       },

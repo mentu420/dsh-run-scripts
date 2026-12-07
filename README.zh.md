@@ -4,7 +4,7 @@
 
 在 DeepSeek Harness 的工作区里直接运行各个仓库的 `package.json` 脚本，不用打开终端。
 
-![运行脚本面板与浮动运行卡片](docs/preview.svg)
+![运行脚本面板：工作区选择、仓库列表，以及每个脚本自己的运行按钮](docs/screenshots/panel.png)
 
 ## 功能
 
