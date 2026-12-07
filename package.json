@@ -1,0 +1,94 @@
+{
+  "name": "dsh-run-scripts",
+  "version": "0.1.0",
+  "description": "Run npm scripts across every Git repository in the DeepSeek Harness workspace, with a keyboard-first panel and one floating run card.",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "icon": "./icon.svg",
+  "files": [
+    "lib/index.js",
+    "lib/client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "README.zh.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=24",
+    "dsh": ">=0.2.1 <0.3.0-0"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test test/*.test.ts",
+    "verify": "npm run typecheck && npm test && npm run build && node scripts/verify-package.mjs",
+    "prepack": "npm run build",
+    "prepublishOnly": "npm run verify"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "plugin",
+    "scripts",
+    "monorepo",
+    "npm-scripts",
+    "run-scripts",
+    "sidebar"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mentu420/dsh-run-scripts.git"
+  },
+  "homepage": "https://github.com/mentu420/dsh-run-scripts#readme",
+  "bugs": {
+    "url": "https://github.com/mentu420/dsh-run-scripts/issues"
+  },
+  "author": "mentu420",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-shortcuts",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.4",
+    "@deepseek-ai/schemastery": "^3.18.4",
+    "react": "^18.2.0"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "4.1.0",
+    "@deepseek-ai/schemastery": "3.19.0",
+    "@types/node": "24.19.4",
+    "@types/react": "18.3.32",
+    "esbuild": "0.28.2",
+    "react": "18.3.1",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3"
+  }
+}

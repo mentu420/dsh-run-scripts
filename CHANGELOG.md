@@ -1,0 +1,23 @@
+# Changelog
+
+## Unreleased
+
+- The run card is pinned to the conversation's top-right corner and follows the right column; it no longer covers the composer's send button. Minimising leaves only an icon and the running count.
+- The keyboard model is arrow-only: `↑`/`↓` walk the rows, `←`/`→` collapse and expand, `Enter` runs or toggles, `Esc` closes the repository. Tab only enters and leaves the tree.
+- Package groups inside a multi-app repository are collapsible.
+- Repository rows use a trash control that is out of the tab order; the eye button beside the workspace picker opens a checklist of every repository, so a removed one is always recoverable.
+- Recent commands can be deleted individually.
+- The panel reopens the workspace it scanned last.
+- The shortcut is `Cmd/Ctrl+Shift+R`. It previously failed to register at all: the Linux Web profile only admits a fixed set of chords, and an inadmissible default made the whole registration throw. A registration failure is now shown in the panel instead of being silent.
+
+## 0.1.0
+
+First release.
+
+- Sidebar entry **Run scripts** backed by a `main` panel that scans every Git repository in the current workspace.
+- Monorepos appear as one repository with their packages grouped inside; a script runs in the directory that owns its `package.json`.
+- Per-repository visibility control, remembered per workspace.
+- A per-script run control, recent commands above the full script list, and a keyboard model (`Tab`, `Enter`, `↑`/`↓`, `Esc`).
+- One floating card lists every running script with its preview URL, stop and close controls; finished scripts leave the card automatically and the card can be minimised.
+- Host routes validate the workspace, the package directory, and the script before spawning `<package manager> run <script>`.
+- English and Chinese copy, and a global shortcut (`Cmd/Ctrl+Shift+E`).

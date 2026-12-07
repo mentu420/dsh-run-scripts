@@ -1,0 +1,158 @@
+/**
+ * Browser-local preferences: which repositories are hidden, which commands were
+ * run recently, and whether the run card is minimised.
+ *
+ * These are per-machine presentation choices, so they live in `localStorage`
+ * rather than the Host; a private window or a full storage fails silently and
+ * only costs the extras.
+ */
+
+/** One recently launched command, keyed by repository and package path. */
+export interface RecentEntry {
+  readonly repoRelPath: string
+  readonly packageRelPath: string
+  readonly script: string
+  readonly at: number
+}
+
+/** How many recent commands one workspace remembers. */
+const MAX_RECENT = 12
+
+/** The whole persisted document. */
+interface Prefs {
+  hidden: Record<string, string[]>
+  recent: Record<string, RecentEntry[]>
+  minimized: boolean
+  /** Workspace the panel opened last, so a restart reopens the same one. */
+  lastRoot: string | null
+}
+
+const STORAGE_KEY = 'dsh-run-scripts:v1'
+
+/** Read the document, tolerating absent or corrupt storage. */
+function load(): Prefs {
+  const empty: Prefs = { hidden: {}, recent: {}, minimized: false, lastRoot: null }
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY)
+    if (raw === null) return empty
+    const parsed = JSON.parse(raw) as unknown
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return empty
+    const record = parsed as Record<string, unknown>
+    const hidden: Record<string, string[]> = {}
+    if (record.hidden !== null && typeof record.hidden === 'object' && !Array.isArray(record.hidden)) {
+      for (const [root, value] of Object.entries(record.hidden as Record<string, unknown>)) {
+        if (!Array.isArray(value)) continue
+        hidden[root] = value.filter((item): item is string => typeof item === 'string')
+      }
+    }
+    const recent: Record<string, RecentEntry[]> = {}
+    if (record.recent !== null && typeof record.recent === 'object' && !Array.isArray(record.recent)) {
+      for (const [root, value] of Object.entries(record.recent as Record<string, unknown>)) {
+        if (!Array.isArray(value)) continue
+        const entries: RecentEntry[] = []
+        for (const item of value) {
+          if (item === null || typeof item !== 'object') continue
+          const entry = item as Record<string, unknown>
+          if (typeof entry.repoRelPath !== 'string') continue
+          if (typeof entry.packageRelPath !== 'string') continue
+          if (typeof entry.script !== 'string') continue
+          entries.push({
+            repoRelPath: entry.repoRelPath,
+            packageRelPath: entry.packageRelPath,
+            script: entry.script,
+            at: typeof entry.at === 'number' ? entry.at : 0,
+          })
+        }
+        recent[root] = entries
+      }
+    }
+    return {
+      hidden,
+      recent,
+      minimized: record.minimized === true,
+      lastRoot: typeof record.lastRoot === 'string' && record.lastRoot !== '' ? record.lastRoot : null,
+    }
+  } catch {
+    return empty
+  }
+}
+
+/** Persist the document, ignoring a storage failure. */
+function save(value: Prefs): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(value))
+  } catch {
+    /* private mode or quota: the extras simply do not stick */
+  }
+}
+
+/** Read one workspace's hidden repository paths. */
+export function hiddenRepos(root: string): string[] {
+  return load().hidden[root] ?? []
+}
+
+/** Replace one workspace's hidden repository paths. */
+export function setHiddenRepos(root: string, paths: readonly string[]): void {
+  const value = load()
+  if (paths.length === 0) delete value.hidden[root]
+  else value.hidden[root] = [...new Set(paths)]
+  save(value)
+}
+
+/** Read one workspace's recent commands, newest first. */
+export function recentRuns(root: string): RecentEntry[] {
+  return load().recent[root] ?? []
+}
+
+/** Record one launched command, de-duplicating by target. */
+export function pushRecentRun(root: string, entry: Omit<RecentEntry, 'at'>): void {
+  const value = load()
+  const existing = value.recent[root] ?? []
+  const kept = existing.filter(item => !(
+    item.repoRelPath === entry.repoRelPath
+    && item.packageRelPath === entry.packageRelPath
+    && item.script === entry.script
+  ))
+  value.recent[root] = [{ ...entry, at: Date.now() }, ...kept].slice(0, MAX_RECENT)
+  save(value)
+}
+
+/** Drop one recent command, leaving every other entry and every other workspace alone. */
+export function removeRecentRun(root: string, entry: Omit<RecentEntry, 'at'>): void {
+  const value = load()
+  const existing = value.recent[root] ?? []
+  const kept = existing.filter(item => !(
+    item.repoRelPath === entry.repoRelPath
+    && item.packageRelPath === entry.packageRelPath
+    && item.script === entry.script
+  ))
+  if (kept.length === existing.length) return
+  if (kept.length === 0) delete value.recent[root]
+  else value.recent[root] = kept
+  save(value)
+}
+
+/** Read the workspace the panel should reopen. */
+export function lastWorkspace(): string | null {
+  return load().lastRoot
+}
+
+/** Remember the workspace the user is working in. */
+export function setLastWorkspace(root: string): void {
+  const value = load()
+  if (value.lastRoot === root) return
+  value.lastRoot = root
+  save(value)
+}
+
+/** Read the card's minimised flag. */
+export function cardMinimized(): boolean {
+  return load().minimized
+}
+
+/** Write the card's minimised flag. */
+export function setCardMinimized(minimized: boolean): void {
+  const value = load()
+  value.minimized = minimized
+  save(value)
+}

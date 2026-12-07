@@ -1,0 +1,91 @@
+/** Inline glyphs, drawn with `currentColor` so the host theme tints them. */
+import * as React from 'react'
+import type { PanelIconProps } from './types.ts'
+
+/** Shared SVG frame. */
+function glyph(size: number, children: React.ReactNode, filled = false): React.ReactElement {
+  return React.createElement('svg', {
+    viewBox: '0 0 16 16',
+    width: size,
+    height: size,
+    'aria-hidden': true,
+    style: { display: 'block', flex: 'none' },
+    fill: filled ? 'currentColor' : 'none',
+    stroke: filled ? 'none' : 'currentColor',
+    strokeWidth: filled ? 0 : 1.4,
+    strokeLinecap: 'round',
+    strokeLinejoin: 'round',
+  }, children)
+}
+
+/** Sidebar entry: a terminal prompt with a play mark. */
+export function RunScriptsIcon({ size = 16 }: PanelIconProps): React.ReactElement {
+  return glyph(size, [
+    React.createElement('path', { key: 'frame', d: 'M2.2 3.4h11.6v9.2H2.2z', rx: 1.6 }),
+    React.createElement('path', { key: 'prompt', d: 'M4.8 7.2 6.4 8.6 4.8 10' }),
+    React.createElement('path', { key: 'play', d: 'M9.2 7.2v2.9l2.4-1.45z', fill: 'currentColor', stroke: 'none' }),
+  ])
+}
+
+/** Chevron used by the accordion. */
+export function ChevronRight(): React.ReactElement {
+  return glyph(12, React.createElement('path', { d: 'M5.5 3.5 9.5 8l-4 4.5' }))
+}
+
+/** Play triangle for a script's run control. */
+export function PlayGlyph(): React.ReactElement {
+  return glyph(12, React.createElement('path', { d: 'M5.5 3.6 11 8l-5.5 4.4z' }), true)
+}
+
+/** Stop square. */
+export function StopGlyph(): React.ReactElement {
+  return glyph(12, React.createElement('rect', { x: 4, y: 4, width: 8, height: 8, rx: 1.4 }), true)
+}
+
+/** Close glyph. */
+export function CloseGlyph(): React.ReactElement {
+  return glyph(12, [
+    React.createElement('path', { key: 'a', d: 'M4.2 4.2l7.6 7.6' }),
+    React.createElement('path', { key: 'b', d: 'M11.8 4.2l-7.6 7.6' }),
+  ])
+}
+
+/** Collapse-to-pill glyph. */
+export function MinimizeGlyph(): React.ReactElement {
+  return glyph(12, React.createElement('path', { d: 'M4 8h8' }))
+}
+
+/** Restore glyph for the minimised card. */
+export function RestoreGlyph(): React.ReactElement {
+  return glyph(12, React.createElement('path', { d: 'M4 10.5 8 6.5l4 4' }))
+}
+
+/** External-link arrow for the preview action. */
+export function PreviewGlyph(): React.ReactElement {
+  return glyph(12, [
+    React.createElement('path', { key: 'a', d: 'M7 3.5h5.5V9' }),
+    React.createElement('path', { key: 'b', d: 'M12.5 3.5 6.5 9.5' }),
+  ])
+}
+/** Trash glyph: remove one entry from a list. */
+export function TrashGlyph(): React.ReactElement {
+  return glyph(12, [
+    React.createElement('path', { key: 'lid', d: 'M3 4.6h10' }),
+    React.createElement('path', { key: 'body', d: 'M5 4.6v8h6v-8' }),
+    React.createElement('path', { key: 'handle', d: 'M6.4 4.6V3.2h3.2v1.4' }),
+    React.createElement('path', { key: 'rib', d: 'M6.9 6.8v3.6M9.1 6.8v3.6' }),
+  ])
+}
+
+/** Eye glyph: manage what the repository list shows. */
+export function EyeGlyph(): React.ReactElement {
+  return glyph(13, [
+    React.createElement('path', { key: 'outline', d: 'M1.6 8s2.4-4.2 6.4-4.2S14.4 8 14.4 8s-2.4 4.2-6.4 4.2S1.6 8 1.6 8Z' }),
+    React.createElement('circle', { key: 'pupil', cx: 8, cy: 8, r: 1.9 }),
+  ])
+}
+
+/** Chevron pointing down, used by a collapsed group header. */
+export function ChevronDown(): React.ReactElement {
+  return glyph(12, React.createElement('path', { d: 'M3.5 6 8 10.5 12.5 6' }))
+}

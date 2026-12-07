@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Run scripts",
+    "description": "Adds Run scripts to the sidebar: every Git repository in the current workspace is listed, each package.json script gets its own run control, and one floating card tracks the scripts that are running. Repositories are scanned locally; hiding a repository only changes what the panel shows. Scripts run with your package manager (npm, pnpm, yarn or bun) in the directory that owns the package.json, without a terminal and without stdin, so interactive scripts are not supported. The panel opens from the sidebar or with Cmd/Ctrl+Shift+E, and each script stays visible in the card until it stops.",
+    "detail": "docs/DETAIL.md"
+  }
+}
