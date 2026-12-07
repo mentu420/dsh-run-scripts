@@ -10,3 +10,6 @@ export const ROUTE_PREFIX = typeof __ROUTE_PREFIX__ === 'string'
 
 /** The package version this build reports. */
 export const PKG_VERSION = typeof __PKG_VERSION__ === 'string' ? __PKG_VERSION__ : '0.0.0-dev'
+
+/** The package name this build registers under. */
+export const PKG_NAME = typeof __PKG_NAME__ === 'string' ? __PKG_NAME__ : 'dsh-run-scripts'

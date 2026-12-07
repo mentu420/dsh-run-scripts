@@ -21,6 +21,7 @@ const version = manifest.version
 const define = {
   __ROUTE_PREFIX__: JSON.stringify(`/api/plugins/${packageName}`),
   __PKG_VERSION__: JSON.stringify(version),
+  __PKG_NAME__: JSON.stringify(packageName),
 }
 
 const outDir = path.join(root, 'lib')

@@ -97,6 +97,15 @@ export interface WorkspaceOption {
   readonly path: string
 }
 
+/** One option's live value and whether this profile can write it. */
+export interface ConfigSnapshot {
+  readonly values: Record<string, JsonConfigValue>
+  readonly editable: boolean
+}
+
+/** A configuration value as the browser half exchanges it. */
+export type JsonConfigValue = number | boolean | string
+
 /** `GET /state` payload. */
 export interface StateSnapshot {
   readonly workspaces: readonly WorkspaceOption[]
@@ -114,6 +123,7 @@ export type RouteErrorCode =
   | 'run-not-found'
   | 'scan-failed'
   | 'spawn-failed'
+  | 'config-failed'
 
 /** Successful route envelope. */
 export interface RouteOk<T> {

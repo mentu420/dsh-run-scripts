@@ -8,8 +8,10 @@
  * what this plugin calls.
  */
 import type { Context } from '@deepseek-ai/cordis'
+import { PKG_NAME } from './route.ts'
 import { HeaderAnchor } from './client/anchor.tsx'
 import { RunScriptsCard } from './client/cards.tsx'
+import { RunScriptsConfigPage } from './client/config-page.tsx'
 import { RunScriptsIcon } from './client/icons.tsx'
 import { EN, NS, ZH } from './client/locale.ts'
 import { RunScriptsPanel } from './client/panel.tsx'
@@ -70,6 +72,14 @@ export function apply(ctx: Context): void {
   slots.inject('conversation.session.header.corner', () => slots.register({
     name: 'conversation.session.header.corner',
   }, HeaderAnchor))
+
+  // The plugin manager renders this on this bundle's own page, which is what a
+  // marketplace listing calls "Configure".
+  slots.inject('plugins.bundle.config', () => slots.register({
+    name: 'plugins.bundle.config',
+    key: PKG_NAME,
+    locale: NS,
+  }, RunScriptsConfigPage))
 
   slots.inject('shell.overlay', () => slots.register({
     name: 'shell.overlay',

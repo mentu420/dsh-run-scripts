@@ -9,9 +9,10 @@
  */
 import { realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
-import type { RunScriptsConfig } from './config.ts'
+import { validateConfigPatch, type RunScriptsConfig } from './config.ts'
 import type {
-  RouteErr, RouteErrorCode, RouteResult, RunSummary, ScanResult, StateSnapshot, WorkspaceOption,
+  ConfigSnapshot, JsonConfigValue, RouteErr, RouteErrorCode, RouteResult, RunSummary,
+  ScanResult, StateSnapshot, WorkspaceOption,
 } from './protocol.ts'
 import { PKG_VERSION, ROUTE_PREFIX } from './route.ts'
 import { RunManager, SpawnFailure } from './runs.ts'
@@ -43,6 +44,12 @@ export interface RouteDeps {
   readonly runs: RunManager
   readonly workspaces: () => readonly WorkspaceInfo[]
   readonly fetch: ConnectionFetchLike
+  /**
+   * Persist a validated configuration change. Absent when the profile cannot
+   * write configuration (no config editor, or no owning Loader row), which the
+   * browser half renders as a read-only form.
+   */
+  readonly saveConfig?: (patch: Partial<RunScriptsConfig>) => Promise<void>
 }
 
 /** Answer JSON with one envelope. */
@@ -238,6 +245,34 @@ export function registerRoutes(deps: RouteDeps): () => Promise<void> {
     return ok({ closed: true as const })
   }
 
+  /** Report the live configuration and whether it can be written. */
+  const readConfig = async (): Promise<Response> => {
+    const values: Record<string, JsonConfigValue> = {}
+    for (const [key, value] of Object.entries(deps.config)) {
+      if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'string') values[key] = value
+    }
+    const snapshot: ConfigSnapshot = { values, editable: deps.saveConfig !== undefined }
+    return ok(snapshot)
+  }
+
+  /** Write the changed fields through the Loader, which restarts the row. */
+  const writeConfig = async (request: Request): Promise<Response> => {
+    const body = await readJsonBody(request)
+    if (body === undefined) return fail(400, 'bad-request', 'expected a JSON body')
+    const checked = validateConfigPatch(body)
+    if (!checked.ok) return fail(400, 'bad-request', checked.message)
+    if (Object.keys(checked.value).length === 0) return fail(400, 'bad-request', 'no configuration fields to save')
+    if (deps.saveConfig === undefined) {
+      return fail(400, 'config-failed', 'this profile cannot write plugin configuration')
+    }
+    try {
+      await deps.saveConfig(checked.value)
+      return ok({ saved: true as const })
+    } catch (error) {
+      return fail(500, 'config-failed', error instanceof Error ? error.message : String(error))
+    }
+  }
+
   const options = { requestBody: 'buffered' as const }
   const disposers = [
     deps.fetch.register({ path: `${ROUTE_PREFIX}/state`, methods: ['GET'], ...options, fetch: state }),
@@ -245,6 +280,8 @@ export function registerRoutes(deps: RouteDeps): () => Promise<void> {
     deps.fetch.register({ path: `${ROUTE_PREFIX}/runs/start`, methods: ['POST'], ...options, fetch: start }),
     deps.fetch.register({ path: `${ROUTE_PREFIX}/runs/stop`, methods: ['POST'], ...options, fetch: stop }),
     deps.fetch.register({ path: `${ROUTE_PREFIX}/runs/close`, methods: ['POST'], ...options, fetch: close }),
+    deps.fetch.register({ path: `${ROUTE_PREFIX}/config`, methods: ['GET'], ...options, fetch: readConfig }),
+    deps.fetch.register({ path: `${ROUTE_PREFIX}/config/save`, methods: ['POST'], ...options, fetch: writeConfig }),
   ]
   return async () => {
     cache.clear()

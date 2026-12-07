@@ -18,6 +18,19 @@ interface WorkspaceRegistryLike {
   list(): readonly { readonly id: string; readonly title: string; readonly path: string }[]
 }
 
+/** Loader row home: the addressable entry a configuration write targets. */
+interface FiberLike {
+  readonly entry?: unknown
+}
+
+/** Config editor face: persist a raw config and let the Loader reconcile it. */
+interface ConfigEditorLike {
+  edit(
+    entry: unknown,
+    change: (current: Record<string, unknown>, inherited: Record<string, unknown>) => Record<string, unknown>,
+  ): Promise<void>
+}
+
 /** Connection face this plugin needs. */
 interface ConnectionLike {
   readonly fetch?: ConnectionFetchLike
@@ -50,10 +63,23 @@ export function apply(ctx: Context, config: RunScriptsConfig): void {
     }
   }
 
+  // A configuration write needs both the editor and this plugin's own Loader
+  // row; without either the panel renders the values read-only.
+  const editor = ctx.get('configEditor') as ConfigEditorLike | undefined
+  const entry = (ctx as unknown as { fiber?: FiberLike }).fiber?.entry
+  const saveConfig = editor !== undefined && entry !== undefined
+    ? async (patch: Partial<RunScriptsConfig>): Promise<void> => {
+      await editor.edit(entry, (current, inherited) => ({ ...inherited, ...current, ...patch }))
+    }
+    : undefined
+
   ctx.inject(['connection'], (scope) => {
     const connection = scope.get('connection') as ConnectionLike | undefined
     const fetch = connection?.fetch
     if (fetch === undefined) return
-    scope.effect(() => registerRoutes({ config, runs, workspaces, fetch }), 'run-scripts: routes')
+    scope.effect(
+      () => registerRoutes({ config, runs, workspaces, fetch, saveConfig }),
+      'run-scripts: routes',
+    )
   })
 }
