@@ -8,8 +8,9 @@
   options are editable in place, written through the profile's config editor, and
   read-only with a `cordis.patch.yml` hint when the profile cannot write.
 - README documents the local install path while the npm release is pending.
-- The README and the detail page now use a real capture of the panel
-  (`docs/screenshots/panel.png`) instead of the placeholder illustration.
+- The README and the detail page now use real captures instead of the
+  placeholder illustration: the panel (`docs/screenshots/panel.png`) and the run
+  card (`docs/screenshots/card.png`).
 - Typing in the search box no longer loses focus: the roving-focus effect now
   runs only for an explicit keyboard move, not on every data change.
 - The run card is pinned to the conversation's top-right corner and follows the right column; it no longer covers the composer's send button. Minimising leaves only an icon and the running count.

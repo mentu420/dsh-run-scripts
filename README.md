@@ -10,10 +10,12 @@ Run the `package.json` scripts of every Git repository in your DeepSeek Harness 
 
 - **Scans the workspace, not a fixed list.** Every top-level Git repository under the workspace root is discovered, and inside each one every `package.json` that declares scripts. A monorepo such as a marketing H5 app is one repository whose sub-apps appear as packages, because a script always runs in the directory that owns its `package.json`.
 - **Runs one script on demand.** Each script row has its own round run control; clicking the row itself never starts anything.
-- **Keeps one card on screen.** A single floating card sits in the conversation's top-right corner, listing every running script with its repository, script name, the preview address detected in its output, and stop/close controls. A script leaves the card the moment it stops, and the card disappears when nothing is left to show. Minimise it to a small icon pill with the running count; it stays minimised until you restore it.
+- **Keeps one card on screen.** A single floating card sits in the conversation's top-right corner, listing every running script with its repository, script name, the preview address detected in its output, and restart/close controls. A script leaves the card the moment it stops, and the card disappears when nothing is left to show. Minimise it to a small icon pill with the running count; it stays minimised until you restore it.
 - **Controls what you see.** Repositories are scanned automatically. The eye button beside the workspace picker opens a checklist of every repository, so a repository you removed from the list is always one click away from coming back. The choice is remembered per workspace, and the workspace you last scanned is reopened on the next start.
 - **Remembers what you ran.** An expanded repository shows its recently launched commands above the full script list; each one can be deleted with its own trash control. Sub-apps of a monorepo are collapsible package groups.
 - **Works from the keyboard.** Inside the tree, `↑`/`↓` move along the rows, `←`/`→` collapse and expand a repository or package group, `Enter` runs the focused script or toggles a group, and `Esc` closes the current repository. `Cmd/Ctrl+Shift+R` opens the panel from anywhere.
+
+![The run card in the conversation's top-right corner: one row per running script with preview, restart and close](docs/screenshots/card.png)
 
 ## Install
 
