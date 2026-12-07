@@ -12,7 +12,7 @@ English · [中文](README.zh.md)
 
 Run the `package.json` scripts of every Git repository in your [DSH] workspace — from one panel, without a terminal.
 
-A workspace usually holds a dozen repositories, and some of them are monorepos: a marketing H5 app can be one repository with five sub-apps inside it. Running `dev` for one of those means remembering which directory it lives in, which package manager it uses, and typing the `cd` before the command. This plugin removes that: **scan the workspace → group by repository → one run control per script → every running script tracked in a single card.**
+A workspace usually holds a dozen repositories, and some of them are monorepos: one repository can carry several apps and shared packages, each with its own `package.json`. Running `dev` for one of them means remembering which directory it lives in, which package manager it uses, and typing the `cd` before the command. This plugin removes that: **scan the workspace → group by repository → one run control per script → every running script tracked in a single card.**
 
 - **Grouped by repository, then by package.** A monorepo is one entry whose sub-apps appear as collapsible package groups. A script runs in the directory that owns its `package.json`, so `apps/web`'s `dev` never runs at the repository root.
 - **A run control per script.** Clicking a script's name never starts anything; only the round button beside it does.
