@@ -1,0 +1,1 @@
+![Run scripts panel: repository accordion on the left, one floating run card on the right](preview.svg)

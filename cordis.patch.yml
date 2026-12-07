@@ -1,0 +1,24 @@
+# dsh-run-scripts — loader patch.
+#
+# One insert row mounts the plugin. The Host half declares `workspaceRegistry`
+# as its dependency, and takes `connection` as a scoped dependency, so a profile
+# without either seam leaves the row inactive instead of failing the boot.
+#
+# `id` is the Loader row id; `name` must equal `package.json`'s name, because the
+# profile resolves this row through npm. A leading `@` in `name` is a reserved
+# YAML indicator and would need quoting.
+- insert:
+    - id: run-scripts
+      name: dsh-run-scripts
+      config:
+        scanDepth: 4
+        maxRepos: 80
+        maxPackagesPerRepo: 100
+        maxScriptsPerPackage: 200
+        maxConcurrentRuns: 4
+        maxRetainedRuns: 20
+        includeNonGitFolders: false
+        packageManager: auto
+        scanTimeoutMs: 12000
+        scanCacheSeconds: 20
+        retainFinishedSeconds: 60

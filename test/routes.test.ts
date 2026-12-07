@@ -1,0 +1,206 @@
+/** The Host route surface: validation, scanning, launching, stopping, closing. */
+import assert from 'node:assert/strict'
+import { realpath } from 'node:fs/promises'
+import path from 'node:path'
+import { after, before, describe, test } from 'node:test'
+import type { RunSummary, ScanResult } from '../src/protocol.ts'
+import { registerRoutes, type ConnectionFetchLike } from '../src/routes.ts'
+import { resolveBinary, RunManager } from '../src/runs.ts'
+import { markGit, removeDirectory, tempDirectory, testConfig, waitFor, writeManifest } from './helpers.ts'
+
+/** One captured route. */
+interface CapturedRoute {
+  readonly path: string
+  readonly methods: readonly string[]
+  readonly fetch: (request: Request) => Promise<Response>
+}
+
+/** Collect the routes a plugin registers. */
+function captureFetch(): { fetch: ConnectionFetchLike; routes: Map<string, CapturedRoute> } {
+  const routes = new Map<string, CapturedRoute>()
+  return {
+    routes,
+    fetch: {
+      register(route) {
+        routes.set(route.path, route)
+        return () => {}
+      },
+    },
+  }
+}
+
+/** Call one captured route with an optional JSON body. */
+async function call(
+  routes: Map<string, CapturedRoute>,
+  suffix: string,
+  body?: unknown,
+  method: 'GET' | 'POST' = 'POST',
+): Promise<{ status: number; body: unknown }> {
+  const route = [...routes.values()].find(candidate => candidate.path.endsWith(suffix))
+  assert.ok(route, `route ${suffix} is registered`)
+  const request = new Request(`http://127.0.0.1/api${suffix}`, method === 'GET'
+    ? { method }
+    : {
+      method,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body ?? {}),
+    })
+  const response = await route.fetch(request)
+  return { status: response.status, body: await response.json() }
+}
+
+const hasNpm = resolveBinary('npm', process.env.PATH) !== null
+
+describe('registerRoutes', { skip: !hasNpm }, () => {
+  let root = ''
+  let outside = ''
+  let routes: Map<string, CapturedRoute>
+  let runs: RunManager
+
+  before(async () => {
+    root = await realpath(await tempDirectory())
+    outside = await realpath(await tempDirectory())
+    await markGit(root, 'alpha')
+    await writeManifest(root, 'alpha', {
+      ping: 'node -e "console.log(\'pong\')"',
+      serve: 'node -e "console.log(\'http://localhost:4999\'); setInterval(() => {}, 1000)"',
+    })
+    await writeManifest(root, 'alpha/apps/web', { dev: 'node -e "console.log(\'dev\')"' })
+    await markGit(root, 'beta')
+    await writeManifest(root, 'beta', { build: 'node -e "console.log(\'built\')"' })
+    await markGit(outside, 'elsewhere')
+    await writeManifest(outside, 'elsewhere', { ping: 'node -e "console.log(\'pong\')"' })
+
+    const captured = captureFetch()
+    routes = captured.routes
+    runs = new RunManager(testConfig())
+    registerRoutes({
+      config: testConfig(),
+      runs,
+      workspaces: () => [
+        { id: 'w1', title: 'Workspace', path: root },
+        { id: 'w2', title: 'Other', path: outside },
+      ],
+      fetch: captured.fetch,
+    })
+  })
+
+  after(async () => {
+    runs.dispose()
+    await removeDirectory(root)
+    await removeDirectory(outside)
+  })
+
+  test('registers every route under one prefix', () => {
+    const paths = [...routes.keys()].sort()
+    assert.equal(paths.length, 5)
+    for (const route of paths) assert.match(route, /^\/api\/plugins\/dsh-run-scripts\//u)
+  })
+
+  test('answers state with workspaces and runs', async () => {
+    const { status, body } = await call(routes, '/state', undefined, 'GET')
+    assert.equal(status, 200)
+    const envelope = body as { ok: true; value: { workspaces: { path: string }[]; runs: RunSummary[]; version: string } }
+    assert.equal(envelope.ok, true)
+    assert.deepEqual(envelope.value.workspaces.map(workspace => workspace.path).sort(), [root, outside].sort())
+    assert.equal(typeof envelope.value.version, 'string')
+    assert.ok(envelope.value.version.length > 0)
+    assert.deepEqual(envelope.value.runs, [])
+  })
+
+  test('scans a registered workspace and groups the monorepo', async () => {
+    const { status, body } = await call(routes, '/scan', { root, force: true })
+    assert.equal(status, 200)
+    const envelope = body as { ok: true; value: ScanResult }
+    assert.deepEqual(envelope.value.repos.map(repo => repo.name), ['alpha', 'beta'])
+    const alpha = envelope.value.repos[0]
+    assert.deepEqual(alpha?.packages.map(pkg => pkg.relPath), ['', 'apps/web'])
+  })
+
+  test('reuses the scan cache unless forced', async () => {
+    await call(routes, '/scan', { root, force: true })
+    const cached = await call(routes, '/scan', { root })
+    const forced = await call(routes, '/scan', { root, force: true })
+    const cachedAt = (cached.body as { value: ScanResult }).value.scannedAt
+    const forcedAt = (forced.body as { value: ScanResult }).value.scannedAt
+    assert.equal(typeof cachedAt, 'number')
+    assert.ok(forcedAt >= cachedAt)
+  })
+
+  test('refuses a root that is not a registered workspace', async () => {
+    const stranger = path.join(root, 'alpha')
+    const { status, body } = await call(routes, '/scan', { root: stranger })
+    assert.equal(status, 403)
+    assert.equal((body as { error: { code: string } }).error.code, 'workspace-not-allowed')
+  })
+
+  test('rejects a body that is not JSON', async () => {
+    const route = [...routes.values()].find(candidate => candidate.path.endsWith('/scan'))
+    assert.ok(route)
+    const response = await route.fetch(new Request('http://127.0.0.1/api/scan', {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain' },
+      body: 'nope',
+    }))
+    assert.equal(response.status, 400)
+    const body = await response.json() as { error: { code: string } }
+    assert.equal(body.error.code, 'bad-request')
+  })
+
+  test('refuses a package directory outside the workspace', async () => {
+    const { status, body } = await call(routes, '/runs/start', {
+      root,
+      packageDir: path.join(outside, 'elsewhere'),
+      script: 'ping',
+    })
+    assert.equal(status, 403)
+    assert.equal((body as { error: { code: string } }).error.code, 'invalid-package-dir')
+  })
+
+  test('refuses an unknown script', async () => {
+    const { status, body } = await call(routes, '/runs/start', {
+      root,
+      packageDir: path.join(root, 'alpha'),
+      script: 'does-not-exist',
+    })
+    assert.equal(status, 404)
+    assert.equal((body as { error: { code: string } }).error.code, 'script-not-found')
+  })
+
+  test('starts, observes, stops, and closes one run', async () => {
+    const started = await call(routes, '/runs/start', {
+      root,
+      packageDir: path.join(root, 'alpha'),
+      script: 'serve',
+    })
+    assert.equal(started.status, 200)
+    const run = (started.body as { value: RunSummary }).value
+    assert.equal(run.status, 'running')
+    assert.equal(run.repoName, 'alpha')
+    assert.equal(run.command, 'npm run serve')
+
+    const previewed = await waitFor(() => {
+      const current = runs.get(run.id)
+      return current !== undefined && current.previewUrl !== null ? current : undefined
+    })
+    assert.equal(previewed.previewUrl, 'http://localhost:4999')
+
+    const stopped = await call(routes, '/runs/stop', { id: run.id })
+    assert.equal(stopped.status, 200)
+
+    await waitFor(() => {
+      const current = runs.get(run.id)
+      return current !== undefined && current.status !== 'running' ? current : undefined
+    })
+
+    const closed = await call(routes, '/runs/close', { id: run.id })
+    assert.equal(closed.status, 200)
+    assert.equal(runs.get(run.id), undefined)
+  })
+
+  test('answers run-not-found for an unknown id', async () => {
+    const { status, body } = await call(routes, '/runs/stop', { id: 'run-missing' })
+    assert.equal(status, 404)
+    assert.equal((body as { error: { code: string } }).error.code, 'run-not-found')
+  })
+})

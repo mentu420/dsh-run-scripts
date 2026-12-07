@@ -1,0 +1,400 @@
+/**
+ * Launch and supervise `package manager run <script>` for one package
+ * directory, keeping only what the browser half needs: status, exit code, the
+ * last output line, and any loopback URL the output announced.
+ *
+ * No PTY and no stdin: these are build/dev commands, not an interactive shell.
+ */
+import { spawn, type ChildProcess } from 'node:child_process'
+import { accessSync, constants } from 'node:fs'
+import { homedir } from 'node:os'
+import path from 'node:path'
+import type { RunScriptsConfig } from './config.ts'
+import { OutputParser } from './preview.ts'
+import type { PackageManager, RunStatus, RunSummary } from './protocol.ts'
+
+/** How long a stop waits for SIGTERM before SIGKILL. */
+const STOP_GRACE_MS = 4000
+
+/** Extra directories searched when the inherited PATH misses a package manager. */
+const FALLBACK_BIN_DIRECTORIES = [
+  '/opt/homebrew/bin',
+  '/opt/homebrew/sbin',
+  '/usr/local/bin',
+  '/usr/bin',
+  '/bin',
+  '~/.local/bin',
+  '~/.bun/bin',
+  '~/.volta/bin',
+  '~/.local/share/pnpm',
+  '~/.fnm/aliases/default/bin',
+]
+
+/** Binary names to look for, per manager and platform. */
+function binaryNames(manager: PackageManager): string[] {
+  if (process.platform !== 'win32') return [manager]
+  return [`${manager}.cmd`, `${manager}.exe`, `${manager}.bat`, manager]
+}
+
+/** Answer whether one absolute path is an executable file. */
+function executable(target: string): boolean {
+  try {
+    accessSync(target, constants.X_OK)
+    return true
+  } catch {
+    try {
+      accessSync(target, constants.F_OK)
+      return process.platform === 'win32'
+    } catch {
+      return false
+    }
+  }
+}
+
+/** Expand a leading `~` and a leading `$HOME`. */
+function expandHome(directory: string): string {
+  if (directory.startsWith('~/')) return path.join(homedir(), directory.slice(2))
+  if (directory === '~') return homedir()
+  return directory
+}
+
+/**
+ * Resolve a package manager binary from the inherited PATH, then from the
+ * well-known install locations a GUI-launched app does not inherit.
+ * @param manager - detected or configured package manager.
+ * @param envPath - PATH the child would inherit.
+ * @returns an absolute executable path, or `null` when it cannot be found.
+ */
+export function resolveBinary(manager: PackageManager, envPath: string | undefined): string | null {
+  const seen = new Set<string>()
+  const directories: string[] = []
+  for (const entry of (envPath ?? '').split(path.delimiter)) {
+    const expanded = expandHome(entry.trim())
+    if (expanded === '' || seen.has(expanded)) continue
+    seen.add(expanded)
+    directories.push(expanded)
+  }
+  for (const entry of FALLBACK_BIN_DIRECTORIES) {
+    const expanded = expandHome(entry)
+    if (seen.has(expanded)) continue
+    seen.add(expanded)
+    directories.push(expanded)
+  }
+  for (const name of binaryNames(manager)) {
+    for (const directory of directories) {
+      const candidate = path.join(directory, name)
+      if (executable(candidate)) return candidate
+    }
+  }
+  return null
+}
+
+/** Build the child environment: inherited, minus Electron's node switch, without colour. */
+function childEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1' }
+  delete env.ELECTRON_RUN_AS_NODE
+  return env
+}
+
+/** What the Host already validated about one launch. */
+export interface StartRunRequest {
+  readonly root: string
+  readonly repoName: string
+  readonly repoRelPath: string
+  readonly packageRelPath: string
+  readonly packageName: string | null
+  readonly dir: string
+  readonly packageManager: PackageManager
+  readonly script: string
+}
+
+/** Mutable supervision state for one run. */
+interface RunRecord {
+  readonly dir: string
+  summary: MutableRunSummary
+  child: ChildProcess | null
+  readonly parser: OutputParser
+  stopRequested: boolean
+  graceTimer: NodeJS.Timeout | null
+  killTimer: NodeJS.Timeout | null
+  pruneTimer: NodeJS.Timeout | null
+}
+
+/** Internal view of a run whose fields advance while the child executes. */
+type MutableRunSummary = { -readonly [K in keyof RunSummary]: RunSummary[K] }
+
+/** Why a launch was refused; the route maps each code to its own status. */
+export type SpawnFailureCode = 'busy' | 'missing-binary' | 'failed'
+
+/** Error a route maps to a `too-many-runs` or `spawn-failed` answer. */
+export class SpawnFailure extends Error {
+  override readonly name = 'SpawnFailure'
+
+  /**
+   * @param code - the refusal category.
+   * @param message - human-readable reason shown to the user.
+   */
+  constructor(readonly code: SpawnFailureCode, message: string) {
+    super(message)
+  }
+}
+
+/** Manage the in-flight runs of one Host process. */
+export class RunManager {
+  private readonly runs = new Map<string, RunRecord>()
+  private sequence = 0
+  private disposed = false
+
+  constructor(private readonly config: RunScriptsConfig, private readonly spawnImpl: typeof spawn = spawn) {}
+
+  /** Every run still in memory, running first, then by start time descending. */
+  list(): RunSummary[] {
+    return [...this.runs.values()]
+      .map(record => ({ ...record.summary }))
+      .sort((left, right) => {
+        if (left.status === 'running' && right.status !== 'running') return -1
+        if (right.status === 'running' && left.status !== 'running') return 1
+        return right.startedAt - left.startedAt
+      })
+  }
+
+  /** One run by id. */
+  get(id: string): RunSummary | undefined {
+    const record = this.runs.get(id)
+    return record === undefined ? undefined : { ...record.summary }
+  }
+
+  /** Number of runs currently executing. */
+  get activeCount(): number {
+    let total = 0
+    for (const record of this.runs.values()) if (record.summary.status === 'running') total += 1
+    return total
+  }
+
+  /** The already-running launch of the same package command, when there is one. */
+  findActive(dir: string, script: string): RunSummary | undefined {
+    for (const record of this.runs.values()) {
+      if (record.summary.status !== 'running') continue
+      if (record.summary.script !== script) continue
+      if (record.dir === dir) return { ...record.summary }
+    }
+    return undefined
+  }
+
+  /**
+   * Launch one script.
+   * @param request - validated launch target.
+   * @returns the new run's summary, or the running duplicate.
+   * @throws {SpawnFailure} when the package manager binary or the child cannot start.
+   */
+  start(request: StartRunRequest): RunSummary {
+    const duplicate = this.findActive(request.dir, request.script)
+    if (duplicate !== undefined) return duplicate
+    if (this.activeCount >= this.config.maxConcurrentRuns) {
+      throw new SpawnFailure('busy', `at most ${this.config.maxConcurrentRuns} scripts can run at the same time`)
+    }
+    const binary = resolveBinary(request.packageManager, process.env.PATH)
+    if (binary === null) {
+      throw new SpawnFailure(
+        'missing-binary',
+        `${request.packageManager} was not found on PATH; set the plugin's packageManager option or add it to PATH`,
+      )
+    }
+    this.sequence += 1
+    const id = `run-${Date.now().toString(36)}-${this.sequence.toString(36)}`
+    const summary: MutableRunSummary = {
+      id,
+      repoName: request.repoName,
+      repoRelPath: request.repoRelPath,
+      packageRelPath: request.packageRelPath,
+      packageName: request.packageName,
+      script: request.script,
+      command: `${request.packageManager} run ${request.script}`,
+      status: 'running',
+      exitCode: null,
+      previewUrl: null,
+      lastLine: null,
+      startedAt: Date.now(),
+      endedAt: null,
+    }
+    const record: RunRecord = {
+      dir: request.dir,
+      summary,
+      child: null,
+      parser: new OutputParser(),
+      stopRequested: false,
+      graceTimer: null,
+      killTimer: null,
+      pruneTimer: null,
+    }
+    this.runs.set(id, record)
+    let child: ChildProcess
+    try {
+      child = this.spawnImpl(binary, ['run', request.script], {
+        cwd: request.dir,
+        env: childEnv(),
+        detached: process.platform !== 'win32',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+      })
+    } catch (error) {
+      this.runs.delete(id)
+      throw new SpawnFailure('failed', error instanceof Error ? error.message : String(error))
+    }
+    record.child = child
+    child.stdout?.setEncoding('utf8')
+    child.stderr?.setEncoding('utf8')
+    child.stdout?.on('data', (chunk: string) => { this.consume(record, chunk) })
+    child.stderr?.on('data', (chunk: string) => { this.consume(record, chunk) })
+    child.once('error', (error: Error) => {
+      record.summary.lastLine = error.message
+      this.finish(record, 'failed', null)
+    })
+    child.once('close', (code: number | null, signal: NodeJS.Signals | null) => {
+      const status: RunStatus = record.stopRequested
+        ? 'stopped'
+        : code === 0 ? 'success' : 'failed'
+      if (signal !== null && record.summary.lastLine === null) record.summary.lastLine = `terminated by ${signal}`
+      this.finish(record, status, code)
+    })
+    return { ...summary }
+  }
+
+  /** Apply one output chunk to a record. */
+  private consume(record: RunRecord, chunk: string): void {
+    const lines = record.parser.push(chunk)
+    const last = lines[lines.length - 1]
+    if (last !== undefined) record.summary.lastLine = last
+    if (record.parser.previewUrl !== null) record.summary.previewUrl = record.parser.previewUrl
+  }
+
+  /** Mark a run terminal and schedule its removal. */
+  private finish(record: RunRecord, status: RunStatus, code: number | null): void {
+    if (record.summary.status !== 'running') return
+    record.summary.status = status
+    record.summary.exitCode = code
+    record.summary.endedAt = Date.now()
+    record.child = null
+    if (record.graceTimer !== null) clearTimeout(record.graceTimer)
+    if (record.killTimer !== null) clearTimeout(record.killTimer)
+    record.graceTimer = null
+    record.killTimer = null
+    const lifetime = Math.max(0, this.config.retainFinishedSeconds) * 1000
+    const timer = setTimeout(() => {
+      this.runs.delete(record.summary.id)
+      this.enforceRetention()
+    }, lifetime)
+    timer.unref?.()
+    record.pruneTimer = timer
+  }
+
+  /** Keep at most `maxRetainedRuns` finished runs, oldest first. */
+  private enforceRetention(): void {
+    const finished = [...this.runs.values()]
+      .filter(record => record.summary.status !== 'running')
+      .sort((left, right) => left.summary.startedAt - right.summary.startedAt)
+    const excess = finished.length - this.config.maxRetainedRuns
+    for (let index = 0; index < excess; index += 1) {
+      const record = finished[index]
+      if (record === undefined) break
+      if (record.pruneTimer !== null) clearTimeout(record.pruneTimer)
+      this.runs.delete(record.summary.id)
+    }
+  }
+
+  /**
+   * Ask one run to stop; the run stays visible until its process exits.
+   * @param id - run identity.
+   * @returns the run's summary, or `undefined` when it is unknown.
+   */
+  stop(id: string): RunSummary | undefined {
+    const record = this.runs.get(id)
+    if (record === undefined) return undefined
+    if (record.summary.status !== 'running' || record.child === null) return { ...record.summary }
+    record.stopRequested = true
+    const child = record.child
+    const pid = child.pid
+    if (process.platform === 'win32') {
+      if (pid !== undefined) {
+        try {
+          this.spawnImpl('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
+            .once('error', () => {})
+        } catch {
+          /* the exit handler still settles the run */
+        }
+      }
+    } else if (pid !== undefined) {
+      try {
+        process.kill(-pid, 'SIGTERM')
+      } catch {
+        try {
+          child.kill('SIGTERM')
+        } catch {
+          /* already gone */
+        }
+      }
+      const killTimer = setTimeout(() => {
+        try {
+          process.kill(-pid, 'SIGKILL')
+        } catch {
+          /* already gone */
+        }
+      }, STOP_GRACE_MS)
+      killTimer.unref?.()
+      record.killTimer = killTimer
+    }
+    return { ...record.summary }
+  }
+
+  /**
+   * Forget one run, stopping it first when it is still executing.
+   * @param id - run identity.
+   * @returns true when a run was removed.
+   */
+  close(id: string): boolean {
+    const record = this.runs.get(id)
+    if (record === undefined) return false
+    if (record.summary.status === 'running') this.stop(id)
+    if (record.pruneTimer !== null) clearTimeout(record.pruneTimer)
+    if (record.killTimer !== null) clearTimeout(record.killTimer)
+    record.pruneTimer = null
+    this.runs.delete(id)
+    return true
+  }
+
+  /** Stop and forget every run; called when the plugin unloads. */
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    for (const record of [...this.runs.values()]) {
+      if (record.pruneTimer !== null) clearTimeout(record.pruneTimer)
+      if (record.killTimer !== null) clearTimeout(record.killTimer)
+      if (record.graceTimer !== null) clearTimeout(record.graceTimer)
+      const child = record.child
+      if (child === null) continue
+      const pid = child.pid
+      if (process.platform === 'win32') {
+        if (pid !== undefined) {
+          try {
+            this.spawnImpl('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
+              .once('error', () => {})
+          } catch {
+            /* nothing left to do */
+          }
+        }
+        continue
+      }
+      if (pid === undefined) continue
+      try {
+        process.kill(-pid, 'SIGKILL')
+      } catch {
+        try {
+          child.kill('SIGKILL')
+        } catch {
+          /* already gone */
+        }
+      }
+    }
+    this.runs.clear()
+  }
+}

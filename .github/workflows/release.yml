@@ -1,0 +1,99 @@
+name: Release
+
+# Publishing is tag-driven: push `v0.1.0` and this workflow publishes that exact
+# version, then makes sure the repository carries the discovery topics.
+#
+# Required repository secrets:
+#   NPM_TOKEN - npm Granular Access Token, publish-only for this package.
+#   GH_TOKEN  - token allowed to edit repository administration: a classic PAT
+#               with `public_repo`, or a fine-grained token with
+#               `Administration: write` (the topics API).
+# Neither token is ever written into the repository.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+  id-token: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          registry-url: https://registry.npmjs.org
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check that the tag matches package.json
+        run: node scripts/check-version.mjs
+
+      - name: Verify before publishing
+        run: npm run verify
+
+      - name: Publish to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --access public --provenance
+
+      - name: Confirm the published version
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          published="$(npm view "dsh-run-scripts@${version}" version)"
+          if [ "${published}" != "${version}" ]; then
+            echo "registry reported '${published}' for requested '${version}'" >&2
+            exit 1
+          fi
+          echo "npm now serves dsh-run-scripts@${published}"
+
+      - name: Add discovery topics without dropping existing ones
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+        run: |
+          set -euo pipefail
+          current="$(gh api "repos/${GITHUB_REPOSITORY}/topics" --jq '.names')"
+          jq -n --argjson current "${current}" \
+            '{names: ([ $current[], "dsh-plugin", "deepseek-harness", "dsh", "plugin", "npm-scripts" ] | unique)}' \
+            | gh api --method PUT "repos/${GITHUB_REPOSITORY}/topics" \
+                --header "Accept: application/vnd.github+json" --input -
+          gh api "repos/${GITHUB_REPOSITORY}/topics" --jq '.names' | grep -qx 'dsh-plugin'
+          echo "repository topics now include dsh-plugin"
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            echo "release ${GITHUB_REF_NAME} already exists"
+          else
+            gh release create "${GITHUB_REF_NAME}" \
+              --title "${GITHUB_REF_NAME}" \
+              --generate-notes
+          fi
+
+      - name: Summary
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          {
+            echo "### Released \`dsh-run-scripts@${version}\`"
+            echo
+            echo "- npm: https://www.npmjs.com/package/dsh-run-scripts/v/${version}"
+            echo "- install: \`dsh plugin add dsh-run-scripts\`"
+            echo "- repository topic \`dsh-plugin\` is set, so topic-based directories can discover it."
+          } >> "${GITHUB_STEP_SUMMARY}"
