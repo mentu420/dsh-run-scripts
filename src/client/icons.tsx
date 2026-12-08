@@ -80,11 +80,18 @@ export function TrashGlyph(): React.ReactElement {
   ])
 }
 
-/** Eye glyph: manage what the repository list shows. */
-export function EyeGlyph(): React.ReactElement {
+/** Folder glyph: a repository or package in the pickers. */
+export function FolderGlyph(): React.ReactElement {
+  return glyph(13, React.createElement('path', {
+    d: 'M2.2 4.6a1 1 0 0 1 1-1h2.9l1.3 1.6h5.4a1 1 0 0 1 1 1v5.2a1 1 0 0 1-1 1H3.2a1 1 0 0 1-1-1Z',
+  }))
+}
+
+/** Clock glyph: one recently run command. */
+export function ClockGlyph(): React.ReactElement {
   return glyph(13, [
-    React.createElement('path', { key: 'outline', d: 'M1.6 8s2.4-4.2 6.4-4.2S14.4 8 14.4 8s-2.4 4.2-6.4 4.2S1.6 8 1.6 8Z' }),
-    React.createElement('circle', { key: 'pupil', cx: 8, cy: 8, r: 1.9 }),
+    React.createElement('circle', { key: 'face', cx: 8, cy: 8, r: 5.6 }),
+    React.createElement('path', { key: 'hands', d: 'M8 4.9V8l2.2 1.4' }),
   ])
 }
 

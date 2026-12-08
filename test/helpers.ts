@@ -18,6 +18,10 @@ export function testConfig(overrides: Partial<RunScriptsConfig> = {}): RunScript
     scanTimeoutMs: 12000,
     scanCacheSeconds: 20,
     retainFinishedSeconds: 60,
+    shortcutPanel: 'primary+shift+KeyR',
+    shortcutWorkspace: 'primary+shift+KeyW',
+    shortcutRepo: 'primary+shift+KeyK',
+    shortcutSearch: 'primary+shift+KeyF',
     ...overrides,
   }
 }

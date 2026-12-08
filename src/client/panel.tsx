@@ -1,26 +1,37 @@
 /**
- * The Run scripts panel: a workspace picker, a repository tree, one run control
- * per script, recent commands, and a keyboard model built on arrows.
+ * The Run scripts panel: one toolbar row (workspace → repository → search), a
+ * Recent group, and the selected target's scripts.
  *
- * Keyboard model: the tree is one flat chain of rows (repository header, recent
- * command, package header, script) with a roving tabindex, so Tab enters and
- * leaves it once. Arrows move along the chain, Left/Right collapse and expand,
- * Enter runs a script or toggles a group, and Escape collapses the repository.
+ * Keyboard model: the toolbar controls take focus through their own shortcuts,
+ * and the list is one flat row chain with a roving tabindex — `↑`/`↓` walk it,
+ * `←`/`→` collapse and expand the Recent group, `Enter` runs, `Esc` clears the
+ * search. Tab only enters and leaves the list once.
  */
 import * as React from 'react'
 import type { PackageEntry, RepoEntry, ScanResult, ScriptEntry } from '../protocol.ts'
-import { ChevronDown, ChevronRight, EyeGlyph, PlayGlyph, TrashGlyph } from './icons.tsx'
 import {
-  buildRowChain, firstRow, hasRow, lastRow, packageKey, recentPairs, rowKey, stepRow,
-  type Row, type ScriptPair,
+  buildRowChain, filterRecents, filterScripts, firstRow, formatAgo, hasRow, lastRow,
+  packageOf, resolveRecents, resolveTarget, rowKey, stepRow, targetLabel, targetsOf,
+  type Ago, type ResolvedRecent, type Row, type ScriptPair, type Target,
 } from './rows.ts'
 import {
-  hiddenRepos, lastWorkspace, recentRuns, removeRecentRun, setHiddenRepos, type RecentEntry,
+  lastWorkspace, recentCollapsed, recentRuns, removeRecentRun, selectedTarget,
+  setRecentCollapsed, setSelectedTarget, type RecentEntry,
 } from './prefs.ts'
-import { Dialog } from './dialog.tsx'
-import { shortcutKeys, subscribeShortcutKeys } from './shortcut.ts'
+import { ChevronDown, ChevronRight, ClockGlyph, FolderGlyph, PlayGlyph, TrashGlyph } from './icons.tsx'
+import { currentKeycaps, subscribeKeycaps, type CommandKey } from './shortcut.ts'
 import { store, type Notice, type StoreState } from './store.ts'
 import type { PanelProps, Translate } from './types.ts'
+
+/** The three toolbar controls a shortcut can focus. */
+type FocusTarget = 'workspace' | 'repo' | 'search'
+
+/** One picker option: a target plus its label and script count. */
+interface PickerOption {
+  readonly target: Target
+  readonly label: string
+  readonly scriptCount: number
+}
 
 /** Localize one store notice. */
 function noticeText(notice: Notice, t: Translate): string {
@@ -39,48 +50,32 @@ function noticeText(notice: Notice, t: Translate): string {
 }
 
 /** Answer whether one script currently executes. */
-function isRunning(state: StoreState, row: Extract<Row, { kind: 'script' }>): boolean {
+function isRunning(state: StoreState, ref: { repoRelPath: string; packageRelPath: string; script: string }): boolean {
   return state.runs.some(run => run.status === 'running'
-    && run.script === row.script
-    && run.repoRelPath === row.repoRelPath
-    && run.packageRelPath === row.packageRelPath)
+    && run.script === ref.script
+    && run.repoRelPath === ref.repoRelPath
+    && run.packageRelPath === ref.packageRelPath)
 }
 
-/** Repositories matching a filter, with only the scripts that match. */
-function filterRepos(scan: ScanResult | null, query: string): RepoEntry[] {
-  if (scan === null) return []
-  const needle = query.trim().toLowerCase()
-  if (needle === '') return [...scan.repos]
-  const matches = (value: string): boolean => value.toLowerCase().includes(needle)
-  const repos: RepoEntry[] = []
-  for (const repo of scan.repos) {
-    const repoHit = matches(repo.name) || matches(repo.relPath)
-    const packages: PackageEntry[] = []
-    for (const pkg of repo.packages) {
-      const pkgHit = matches(pkg.relPath) || matches(pkg.name)
-        || (pkg.packageName !== null && matches(pkg.packageName))
-      const scripts = repoHit || pkgHit
-        ? pkg.scripts
-        : pkg.scripts.filter(script => matches(script.name) || matches(script.command))
-      if (scripts.length > 0) packages.push({ ...pkg, scripts })
-    }
-    if (packages.length > 0) repos.push({ ...repo, packages })
-  }
-  return repos
+/** Every script of one package. */
+function scriptsOf(pkg: PackageEntry | null): ScriptPair[] {
+  if (pkg === null) return []
+  return pkg.scripts.map(script => ({ pkg, script }))
 }
 
-/** Every script of one repository, in visual order. */
-function allScripts(repo: RepoEntry): ScriptPair[] {
-  const rows: ScriptPair[] = []
-  for (const pkg of repo.packages) for (const script of pkg.scripts) rows.push({ pkg, script })
-  return rows
+/** Render one relative age. */
+function agoText(ago: Ago, t: Translate): string {
+  if (ago.unit === 'now') return t('time.justNow')
+  if (ago.unit === 'minute') return t('time.minutes', { count: ago.value })
+  if (ago.unit === 'hour') return t('time.hours', { count: ago.value })
+  return t('time.days', { count: ago.value })
 }
 
 /** Panel component. */
 export function RunScriptsPanel(props: PanelProps): React.ReactElement {
   const t: Translate = props.t ?? ((key: string) => key)
   const state = React.useSyncExternalStore(store.subscribe, store.getSnapshot)
-  const keys = React.useSyncExternalStore(subscribeShortcutKeys, shortcutKeys)
+  const caps = React.useSyncExternalStore(subscribeKeycaps, currentKeycaps)
 
   const latestSelector = React.useMemo(() => (snapshot: {
     readonly ids: readonly string[]
@@ -99,21 +94,17 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
   const latestCwd = props.useSessions?.(latestSelector) as string | undefined
 
   const containerRef = React.useRef<HTMLDivElement | null>(null)
-  const manageRef = React.useRef<HTMLButtonElement | null>(null)
-  const autoOpened = React.useRef(false)
+  const searchRef = React.useRef<HTMLInputElement | null>(null)
+  const workspaceRef = React.useRef<HTMLButtonElement | null>(null)
+  const repoRef = React.useRef<HTMLButtonElement | null>(null)
+
   const [query, setQuery] = React.useState('')
-  const [expanded, setExpanded] = React.useState<readonly string[]>([])
-  const [collapsedPackages, setCollapsedPackages] = React.useState<readonly string[]>([])
-  const [hidden, setHidden] = React.useState<readonly string[]>([])
+  const [target, setTarget] = React.useState<Target | null>(null)
+  const [collapsed, setCollapsed] = React.useState(false)
   const [focused, setFocused] = React.useState<string | null>(null)
-  /**
-   * Roving-focus ticket. The DOM focus effect below must run only when the
-   * keyboard model explicitly moves focus; deriving it from `focused`/`chain`
-   * made every keystroke in the search box steal focus into the list.
-   */
   const [focusTicket, setFocusTicket] = React.useState(0)
   const pendingFocus = React.useRef<string | null>(null)
-  const [managing, setManaging] = React.useState(false)
+  const [picker, setPicker] = React.useState<'workspace' | 'repo' | null>(null)
 
   React.useEffect(() => {
     store.attach()
@@ -121,19 +112,7 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
   }, [])
 
   const root = state.root ?? state.workspaces[0]?.path ?? null
-
-  React.useEffect(() => {
-    if (root === null) return
-    setHidden(hiddenRepos(root))
-  }, [root])
-
-  // A different workspace starts with its own expansion and focus state.
-  React.useEffect(() => {
-    autoOpened.current = false
-    setExpanded([])
-    setCollapsedPackages([])
-    setFocused(null)
-  }, [root])
+  const repos = state.scan?.repos ?? []
 
   // Pick a workspace once the first `/state` answer arrives.
   React.useEffect(() => {
@@ -152,66 +131,47 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
     void store.selectRoot(state.workspaces.find(matches)?.path ?? first.path)
   }, [state.ready, state.root, state.workspaces, latestCwd])
 
-  // Take focus when the global shortcut asks for it.
+  // Restore the remembered target for this workspace, falling back to the first.
   React.useEffect(() => {
-    if (state.focusRequest === 0) return
-    const first = state.scan?.repos.find(repo => !hidden.includes(repo.relPath))
-    if (first === undefined) return
-    moveFocus(rowKey({ kind: 'repo', repoRelPath: first.relPath }))
-  }, [state.focusRequest, state.scan, hidden])
+    if (root === null) return
+    if (state.scan === null) return
+    setTarget(current => {
+      const stored = selectedTarget(root)
+      const resolved = resolveTarget(stored ?? current, state.scan?.repos ?? [])
+      return resolved
+    })
+    setCollapsed(recentCollapsed(root))
+    setQuery('')
+  }, [root, state.scan])
 
-  const repos = React.useMemo(() => filterRepos(state.scan, query), [state.scan, query])
+  const targetPkg = React.useMemo(() => packageOf(target ?? { repoRelPath: '', packageRelPath: '' }, repos), [target, repos])
+  const allScripts = React.useMemo(() => scriptsOf(targetPkg), [targetPkg])
+  const recent = React.useMemo(
+    () => (root === null ? [] : recentRuns(root)),
+    [root, state.recentRevision],
+  )
+  const resolvedRecents = React.useMemo(() => resolveRecents(recent, repos), [recent, repos])
+  const visibleScripts = React.useMemo(() => filterScripts(allScripts, query), [allScripts, query])
+  const visibleRecents = React.useMemo(() => filterRecents(resolvedRecents, query), [resolvedRecents, query])
   const searching = query.trim() !== ''
-  const visibleRepos = React.useMemo(
-    () => (searching ? repos : repos.filter(repo => !hidden.includes(repo.relPath))),
-    [repos, hidden, searching],
-  )
-  const recent = React.useMemo(() => (root === null ? [] : recentRuns(root)), [root, state.recentRevision])
-  const chain = React.useMemo(
-    () => buildRowChain({
-      repos: visibleRepos,
-      expandedRepos: expanded,
-      collapsedPackages,
-      searching,
-      recent,
-    }),
-    [visibleRepos, expanded, collapsedPackages, searching, recent],
-  )
+
+  const chain = React.useMemo(() => buildRowChain({
+    scripts: visibleScripts,
+    recents: visibleRecents,
+    recentsCollapsed: collapsed && !searching,
+    target,
+  }), [visibleScripts, visibleRecents, collapsed, searching, target])
+
   const head = firstRow(chain)
   const tabbable = hasRow(chain, focused) ? focused : (head === null ? null : rowKey(head))
-  const allRepos = state.scan?.repos ?? []
-  const unhiddenCount = allRepos.filter(repo => !hidden.includes(repo.relPath)).length
-  const transientNotice = state.notice !== null
-    && (state.notice.kind === 'started'
-      || state.notice.kind === 'alreadyRunning'
-      || state.notice.kind === 'stopped')
 
-  React.useEffect(() => {
-    if (!transientNotice || state.notice === null) return
-    const at = state.notice.at
-    const timer = window.setTimeout(() => { store.clearNotice(at) }, 4000)
-    return () => { window.clearTimeout(timer) }
-  }, [transientNotice, state.notice])
+  // Move the roving focus and, once the row exists, the DOM focus with it.
+  const moveFocus = (key: string | null): void => {
+    pendingFocus.current = key
+    setFocused(key)
+    setFocusTicket(ticket => ticket + 1)
+  }
 
-  // Open exactly one repository the first time a scan arrives for this workspace.
-  React.useEffect(() => {
-    if (autoOpened.current) return
-    const first = visibleRepos[0]
-    if (first === undefined) return
-    autoOpened.current = true
-    setExpanded([first.relPath])
-  }, [visibleRepos])
-
-  // A focus key that no longer exists falls back to the chain's first row.
-  React.useEffect(() => {
-    if (focused === null || hasRow(chain, focused)) return
-    const first = firstRow(chain)
-    setFocused(first === null ? null : rowKey(first))
-  }, [chain, focused])
-
-  // Move DOM focus only for an explicit move: `focusTicket` changes, the data
-  // does not. A filtered or collapsed list must never pull focus away from the
-  // control the user is typing in.
   React.useEffect(() => {
     if (focusTicket === 0) return
     const key = pendingFocus.current
@@ -225,41 +185,63 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
     }
   }, [focusTicket])
 
-  /**
-   * Move the roving focus and, once the row exists, the DOM focus with it.
-   * @param key - the row to focus, or `null` to forget the current row.
-   */
-  const moveFocus = (key: string | null): void => {
-    pendingFocus.current = key
-    setFocused(key)
-    setFocusTicket(ticket => ticket + 1)
-  }
+  // A focus key that no longer exists falls back to the chain's first row.
+  React.useEffect(() => {
+    if (focused === null || hasRow(chain, focused)) return
+    const first = firstRow(chain)
+    setFocused(first === null ? null : rowKey(first))
+  }, [chain, focused])
 
-  /** Open or close one repository, keeping focus inside it. */
-  const toggleRepo = (repo: RepoEntry, open?: boolean): void => {
-    const next = open ?? !expanded.includes(repo.relPath)
-    setExpanded(current => (next
-      ? [...current.filter(item => item !== repo.relPath), repo.relPath]
-      : current.filter(item => item !== repo.relPath)))
-    if (!next) {
-      moveFocus(rowKey({ kind: 'repo', repoRelPath: repo.relPath }))
+  // Honour a focus request from one of the shortcuts.
+  React.useEffect(() => {
+    if (state.focusRequest === 0) return
+    const target = state.focusTarget
+    if (target === 'search') {
+      searchRef.current?.focus()
+      searchRef.current?.select()
       return
     }
-    const child = chainAfter(repo, collapsedPackages, searching, recent)
-    if (child !== null) moveFocus(child)
+    if (target === 'workspace') {
+      setPicker('workspace')
+      workspaceRef.current?.focus()
+      return
+    }
+    if (target === 'repo') {
+      setPicker('repo')
+      repoRef.current?.focus()
+      return
+    }
+    const first = firstRow(chain)
+    if (first !== null) moveFocus(rowKey(first))
+  }, [state.focusRequest, state.focusTarget, chain])
+
+  const transientNotice = state.notice !== null
+    && (state.notice.kind === 'started'
+      || state.notice.kind === 'alreadyRunning'
+      || state.notice.kind === 'stopped')
+  React.useEffect(() => {
+    if (!transientNotice || state.notice === null) return
+    const at = state.notice.at
+    const timer = window.setTimeout(() => { store.clearNotice(at) }, 4000)
+    return () => { window.clearTimeout(timer) }
+  }, [transientNotice, state.notice])
+
+  /** Choose one target and remember it. */
+  const chooseTarget = (next: Target): void => {
+    setTarget(next)
+    setFocused(null)
+    if (root !== null) setSelectedTarget(root, next)
+    setPicker(null)
   }
 
-  /** Open or close one package group. */
-  const togglePackage = (repoRelPath: string, pkgRelPath: string, open?: boolean): void => {
-    const key = packageKey(repoRelPath, pkgRelPath)
-    const next = open ?? !collapsedPackages.includes(key)
-    setCollapsedPackages(current => (next
-      ? current.filter(item => item !== key)
-      : [...current, key]))
-    moveFocus(rowKey({ kind: 'package', repoRelPath, packageRelPath: pkgRelPath }))
+  /** Toggle the Recent group and remember the choice. */
+  const toggleCollapsed = (next?: boolean): void => {
+    const value = next ?? !collapsed
+    setCollapsed(value)
+    if (root !== null) setRecentCollapsed(root, value)
   }
 
-  /** Launch one script, ignoring a second request while the first is in flight. */
+  /** Launch one script. */
   const launch = (repoRelPath: string, pkg: PackageEntry, script: ScriptEntry): void => {
     if (root === null) return
     const key = rowKey({ kind: 'script', repoRelPath, packageRelPath: pkg.relPath, script: script.name })
@@ -270,21 +252,20 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
     ).finally(() => { store.endStart(key) })
   }
 
-  /** Persist a new hidden set. */
-  const commitHidden = (next: readonly string[]): void => {
-    setHidden(next)
-    if (root !== null) setHiddenRepos(root, next)
+  /** Run one recent command. */
+  const launchRecent = (entry: ResolvedRecent): void => {
+    launch(entry.repoRelPath, entry.pkg, entry.script)
   }
 
-  /** Hide one repository from the list and move focus to the next survivor. */
-  const hideRepo = (repo: RepoEntry): void => {
-    const remaining = visibleRepos.filter(candidate => candidate.relPath !== repo.relPath)
-    const lost = focused !== null && focused.includes(`\u0000${repo.relPath}\u0000`)
-      || focused === rowKey({ kind: 'repo', repoRelPath: repo.relPath })
-    commitHidden([...hidden, repo.relPath])
-    if (!lost) return
-    const first = remaining[0]
-    moveFocus(first === undefined ? null : rowKey({ kind: 'repo', repoRelPath: first.relPath }))
+  /** Drop one recent command from the list. */
+  const forgetRecent = (entry: ResolvedRecent): void => {
+    if (root === null) return
+    removeRecentRun(root, {
+      repoRelPath: entry.repoRelPath,
+      packageRelPath: entry.pkg.relPath,
+      script: entry.script.name,
+    })
+    store.bumpRecent()
   }
 
   /** Handle every arrow/activation key for one row. */
@@ -316,85 +297,68 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
         return
       }
       case 'ArrowRight': {
-        if (row.kind === 'repo') {
+        if (row.kind === 'recentGroup' && collapsed) {
           event.preventDefault()
-          const repo = visibleRepos.find(candidate => candidate.relPath === row.repoRelPath)
-          if (repo !== undefined && !expanded.includes(repo.relPath)) toggleRepo(repo, true)
-          else move(1)
+          toggleCollapsed(false)
           return
         }
-        if (row.kind === 'package') {
-          event.preventDefault()
-          togglePackage(row.repoRelPath, row.packageRelPath, true)
-        }
+        move(1)
         return
       }
       case 'ArrowLeft': {
-        if (row.kind === 'repo') {
-          event.preventDefault()
-          const repo = visibleRepos.find(candidate => candidate.relPath === row.repoRelPath)
-          if (repo !== undefined) toggleRepo(repo, false)
-          return
-        }
-        if (row.kind === 'package') {
-          event.preventDefault()
-          togglePackage(row.repoRelPath, row.packageRelPath, false)
-          return
-        }
         event.preventDefault()
-        // A Recent row is a shortcut to a script further down: its parent is the
-        // repository header, not the package that owns the script.
-        if (row.kind === 'recent') {
-          moveFocus(rowKey({ kind: 'repo', repoRelPath: row.repoRelPath }))
+        if (row.kind === 'recentGroup') {
+          toggleCollapsed(true)
           return
         }
-        {
-          const repo = visibleRepos.find(candidate => candidate.relPath === row.repoRelPath)
-          const multi = (repo?.packages.length ?? 0) > 1
-          moveFocus(multi
-            ? rowKey({ kind: 'package', repoRelPath: row.repoRelPath, packageRelPath: row.packageRelPath })
-            : rowKey({ kind: 'repo', repoRelPath: row.repoRelPath }))
-        }
+        if (row.kind === 'recent') moveFocus('recentGroup')
         return
       }
       case 'Enter':
       case ' ': {
         event.preventDefault()
-        if (row.kind === 'repo') {
-          const repo = visibleRepos.find(candidate => candidate.relPath === row.repoRelPath)
-          if (repo !== undefined) toggleRepo(repo)
+        if (row.kind === 'recentGroup') {
+          toggleCollapsed()
           return
         }
-        if (row.kind === 'package') {
-          togglePackage(row.repoRelPath, row.packageRelPath)
+        if (row.kind === 'recent') {
+          const entry = visibleRecents.find(candidate => candidate.repoRelPath === row.repoRelPath
+            && candidate.pkg.relPath === row.packageRelPath
+            && candidate.script.name === row.script)
+          if (entry !== undefined) launchRecent(entry)
           return
         }
-        const repo = visibleRepos.find(candidate => candidate.relPath === row.repoRelPath)
-        const pkg = repo?.packages.find(candidate => candidate.relPath === row.packageRelPath)
-        const script = pkg?.scripts.find(candidate => candidate.name === row.script)
-        if (pkg !== undefined && script !== undefined) launch(row.repoRelPath, pkg, script)
+        const pair = visibleScripts.find(candidate => candidate.script.name === row.script)
+        if (pair !== undefined) launch(row.repoRelPath, pair.pkg, pair.script)
         return
       }
       case 'Escape': {
-        if (row.kind === 'repo') return
         event.preventDefault()
-        const repo = visibleRepos.find(candidate => candidate.relPath === row.repoRelPath)
-        if (repo !== undefined) toggleRepo(repo, false)
+        if (searching) {
+          setQuery('')
+          return
+        }
+        searchRef.current?.focus()
         return
       }
       default:
     }
   }
 
+  const pickerOptions = React.useMemo<PickerOption[]>(() => targetsOf(repos).map((option) => {
+    const pkg = packageOf(option, repos)
+    return {
+      target: option,
+      label: targetLabel(option, repos),
+      scriptCount: pkg?.scripts.length ?? 0,
+    }
+  }), [repos])
+
+  const capOf = (key: CommandKey): readonly string[] => caps.get(key) ?? []
+
   const heading = React.createElement('div', { className: 'drs-heading' },
     React.createElement('h1', null, t('title')),
     React.createElement('div', { className: 'drs-heading-actions' },
-      keys.length === 0
-        ? null
-        : React.createElement('span', {
-          className: 'drs-keyhint',
-          title: t('shortcut.hint', { keys: keys.join('') }),
-        }, keys.map((key, index) => React.createElement('kbd', { key: index }, key))),
       React.createElement('button', {
         type: 'button',
         className: 'drs-btn',
@@ -404,43 +368,42 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
     ),
   )
 
-  const workspacePicker = React.createElement('div', { className: 'drs-toolbar' },
-    state.workspaces.length > 1
-      ? React.createElement('select', {
-        className: 'drs-select',
-        value: root ?? '',
-        'aria-label': t('workspace.label'),
-        onChange: (event: React.ChangeEvent<HTMLSelectElement>) => { void store.selectRoot(event.target.value) },
-      }, state.workspaces.map(option => React.createElement('option', {
-        key: option.path,
-        value: option.path,
-      }, option.title)))
-      : React.createElement('span', { className: 'drs-workspace-name' },
-        state.workspaces[0]?.title ?? t('workspace.label')),
+  const toolbar = React.createElement('div', { className: 'drs-toolbar drs-toolbar-main' },
     React.createElement('button', {
-      ref: manageRef,
+      ref: workspaceRef,
       type: 'button',
-      className: 'drs-btn',
-      title: t('action.manage'),
-      disabled: allRepos.length === 0,
-      'aria-label': `${t('action.manage')} (${String(unhiddenCount)}/${String(allRepos.length)})`,
-      onClick: () => setManaging(true),
+      className: 'drs-select-btn',
+      'aria-haspopup': 'listbox',
+      'aria-expanded': picker === 'workspace',
+      title: capHint(t('workspace.label'), capOf('workspace')),
+      onClick: () => setPicker(picker === 'workspace' ? null : 'workspace'),
     },
-    React.createElement(EyeGlyph),
-    React.createElement('span', null, `${t('repositories.label')} (${String(unhiddenCount)}/${String(allRepos.length)})`)),
-    hidden.length > 0
-      ? React.createElement('span', { className: 'drs-hidden-count' },
-        t('hint.hidden', { count: hidden.length }))
-      : null,
-  )
-
-  const toolbar = React.createElement('div', { className: 'drs-toolbar' },
+    React.createElement(FolderGlyph),
+    React.createElement('span', { className: 'drs-select-text' },
+      state.workspaces.find(option => option.path === root)?.title ?? t('workspace.label')),
+    React.createElement(ChevronDown)),
+    React.createElement('button', {
+      ref: repoRef,
+      type: 'button',
+      className: 'drs-select-btn',
+      'aria-haspopup': 'listbox',
+      'aria-expanded': picker === 'repo',
+      disabled: pickerOptions.length === 0,
+      title: capHint(t('picker.repo'), capOf('repo')),
+      onClick: () => setPicker(picker === 'repo' ? null : 'repo'),
+    },
+    React.createElement(FolderGlyph),
+    React.createElement('span', { className: 'drs-select-text' },
+      target === null ? t('picker.repo') : targetLabel(target, repos)),
+    React.createElement(ChevronDown)),
     React.createElement('input', {
+      ref: searchRef,
       className: 'drs-search',
       type: 'search',
       value: query,
-      placeholder: t('search.placeholder'),
-      'aria-label': t('search.placeholder'),
+      placeholder: t('search.scripts'),
+      'aria-label': t('search.scripts'),
+      title: capHint(t('search.scripts'), capOf('search')),
       onChange: (event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value),
       onFocus: () => setFocused(null),
       onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => {
@@ -456,44 +419,39 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
         }
       },
     }),
-    React.createElement('div', { className: 'drs-toolbar-spacer' }),
-    React.createElement('button', {
-      type: 'button',
-      className: 'drs-btn',
-      onClick: () => setExpanded(visibleRepos.map(repo => repo.relPath)),
-    }, t('action.expandAll')),
-    React.createElement('button', {
-      type: 'button',
-      className: 'drs-btn',
-      onClick: () => {
-        setExpanded([])
-        moveFocus(visibleRepos[0] === undefined
-          ? null
-          : rowKey({ kind: 'repo', repoRelPath: visibleRepos[0].relPath }))
-      },
-    }, t('action.collapseAll')),
   )
 
-  const stats = state.scan === null
+  const pickerLayer = picker === null
     ? null
-    : React.createElement('p', { className: 'drs-stats' }, t('stats', {
-      repos: state.scan.stats.repos,
-      packages: state.scan.stats.packages,
-      scripts: state.scan.stats.scripts,
-    }))
-
-  const truncated = state.scan !== null && state.scan.truncated
-    ? React.createElement('p', { className: 'drs-warning' }, t('stats.truncated'))
-    : null
-
-  const warnings = state.scan !== null && state.scan.warnings.length > 0
-    ? React.createElement('ul', { className: 'drs-warning drs-warning-list' },
-      state.scan.warnings.slice(0, 4).map((warning, index) => React.createElement('li', { key: index }, warning)),
-      state.scan.warnings.length > 4
-        ? React.createElement('li', { key: 'more' }, `+${String(state.scan.warnings.length - 4)}`)
-        : null,
-    )
-    : null
+    : React.createElement(Picker, {
+      t,
+      kind: picker,
+      options: picker === 'workspace'
+        ? state.workspaces.map(option => ({
+          key: option.path,
+          label: option.title,
+          detail: option.path,
+          selected: option.path === root,
+          onPick: () => {
+            setPicker(null)
+            void store.selectRoot(option.path)
+          },
+        }))
+        : pickerOptions.map(option => ({
+          key: `${option.target.repoRelPath}\u0000${option.target.packageRelPath}`,
+          label: option.label,
+          detail: t('picker.scripts', { count: option.scriptCount }),
+          selected: target !== null
+            && target.repoRelPath === option.target.repoRelPath
+            && target.packageRelPath === option.target.packageRelPath,
+          onPick: () => chooseTarget(option.target),
+        })),
+      onClose: () => {
+        setPicker(null)
+        if (picker === 'workspace') workspaceRef.current?.focus()
+        else repoRef.current?.focus()
+      },
+    })
 
   const banner = state.notice === null
     ? null
@@ -534,163 +492,53 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
         : React.createElement('pre', { className: 'drs-failure-line' }, failure.lastLine),
     )
 
-  const scanError = state.scanError !== null
-    ? React.createElement('div', { className: 'drs-empty' },
-      React.createElement('p', { className: 'drs-empty-title' }, t(`error.${state.scanError}`)),
-      React.createElement('button', {
-        type: 'button',
-        className: 'drs-btn drs-btn-primary',
-        onClick: () => { void store.rescan() },
-      }, t('action.retry')),
-    )
-    : null
+  const empty = renderEmpty(state, t, searching, query, chain)
 
-  const empty = scanError === null
-    ? renderEmpty(state, t, searching, query, visibleRepos)
-    : null
-
-  const tree = React.createElement('div', {
+  const list = React.createElement('div', {
     ref: containerRef,
-    className: 'drs-repos',
+    className: 'drs-rows',
     role: 'group',
-    'aria-label': t('repositories.label'),
-  }, renderRows({
-    repos: visibleRepos,
-    chain,
-    tabbable,
-    expanded,
-    collapsedPackages,
-    searching,
-    state,
+    'aria-label': t('title'),
+  },
+  chain.map(row => renderRow({
+    row,
     t,
-    recents: recent,
+    state,
+    tabbable,
     focused,
-    onToggleRepo: toggleRepo,
-    onTogglePackage: togglePackage,
+    collapsed: collapsed && !searching,
+    recents: visibleRecents,
+    scripts: visibleScripts,
     onKeyDown: onRowKeyDown,
-    onLaunch: launch,
-    onHide: hideRepo,
-    onRemoveRecent: (entry) => {
-      if (root === null) return
-      removeRecentRun(root, {
-        repoRelPath: entry.repoRelPath,
-        packageRelPath: entry.packageRelPath,
-        script: entry.script,
-      })
-      store.bumpRecent()
+    onToggleCollapsed: toggleCollapsed,
+    onLaunchRecent: launchRecent,
+    onForgetRecent: forgetRecent,
+    onLaunchScript: (pair) => {
+      if (target !== null) launch(target.repoRelPath, pair.pkg, pair.script)
     },
-  }))
-
-  const dialog = managing
-    ? React.createElement(Dialog, {
-      title: t('repositories.label'),
-      t,
-      onClose: () => setManaging(false),
-      returnFocusTo: manageRef.current,
-      children: null,
-    },
-    React.createElement('div', { className: 'drs-dialog-actions' },
-      React.createElement('button', {
-        type: 'button',
-        className: 'drs-btn',
-        onClick: () => commitHidden([]),
-      }, t('action.showAll')),
-      React.createElement('button', {
-        type: 'button',
-        className: 'drs-btn',
-        onClick: () => commitHidden(allRepos.map(repo => repo.relPath)),
-      }, t('action.hideAll')),
-    ),
-    React.createElement('div', { className: 'drs-dialog-list' },
-      allRepos.map(repo => React.createElement('label', {
-        key: repo.relPath,
-        className: 'drs-dialog-row',
-      },
-      React.createElement('input', {
-        type: 'checkbox',
-        checked: !hidden.includes(repo.relPath),
-        onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
-          commitHidden(event.target.checked
-            ? hidden.filter(item => item !== repo.relPath)
-            : [...hidden, repo.relPath])
-        },
-      }),
-      React.createElement('span', { className: 'drs-dialog-name' }, repo.name),
-      React.createElement('span', { className: 'drs-dialog-path' }, repo.relPath === '' ? '.' : repo.relPath),
-      )),
-    ),
-    React.createElement('div', { className: 'drs-dialog-footer' },
-      React.createElement('button', {
-        type: 'button',
-        className: 'drs-btn drs-btn-primary',
-        onClick: () => setManaging(false),
-      }, t('dialog.close')),
-    ),
-    )
-    : null
+  })))
 
   return React.createElement('div', { className: 'drs-page' },
     React.createElement('div', { className: 'drs-scroll' },
       React.createElement('div', { className: 'drs-content' },
         heading,
         React.createElement('p', { className: 'drs-subtitle' }, t('subtitle')),
-        React.createElement('p', { className: 'drs-hint' }, t('hint.keyboard')),
-        workspacePicker,
         toolbar,
-        stats,
-        truncated,
-        warnings,
+        React.createElement('p', { className: 'drs-hint' }, t('hint.keyboard')),
         banner,
         shortcutError,
         failureBlock,
-        scanError,
         empty,
-        tree,
+        list,
       ),
     ),
-    dialog,
+    pickerLayer,
   )
 }
 
-/** First row that appears when a repository opens. */
-function chainAfter(
-  repo: RepoEntry,
-  collapsedPackages: readonly string[],
-  searching: boolean,
-  recent: readonly RecentEntry[],
-): string | null {
-  // The Recent block is the first thing an open repository shows, so it owns the
-  // first focus slot when it has entries.
-  if (!searching) {
-    const first = recentPairs(repo, recent)[0]
-    if (first !== undefined) {
-      return rowKey({
-        kind: 'recent',
-        repoRelPath: repo.relPath,
-        packageRelPath: first.pkg.relPath,
-        script: first.script.name,
-      })
-    }
-  }
-  const multi = repo.packages.length > 1
-  for (const pkg of repo.packages) {
-    if (pkg.scripts.length === 0) continue
-    const collapsed = !searching && collapsedPackages.includes(packageKey(repo.relPath, pkg.relPath))
-    if (multi) {
-      return rowKey({ kind: 'package', repoRelPath: repo.relPath, packageRelPath: pkg.relPath })
-    }
-    if (collapsed) continue
-    const script = pkg.scripts[0]
-    if (script !== undefined) {
-      return rowKey({
-        kind: 'script',
-        repoRelPath: repo.relPath,
-        packageRelPath: pkg.relPath,
-        script: script.name,
-      })
-    }
-  }
-  return null
+/** Build the tooltip text for one control, including its keycap. */
+function capHint(label: string, keys: readonly string[]): string {
+  return keys.length === 0 ? label : `${label} (${keys.join('')})`
 }
 
 /** Render the one empty state that applies, if any. */
@@ -699,7 +547,7 @@ function renderEmpty(
   t: Translate,
   searching: boolean,
   query: string,
-  shown: readonly RepoEntry[],
+  chain: readonly Row[],
 ): React.ReactElement | null {
   if (state.bootError !== null) {
     return React.createElement('div', { className: 'drs-empty' },
@@ -711,7 +559,7 @@ function renderEmpty(
       }, t('action.retry')),
     )
   }
-  if (!state.ready) {
+  if (!state.ready || state.scan === null) {
     return React.createElement('div', { className: 'drs-empty' },
       React.createElement('p', { className: 'drs-empty-title' }, t('empty.loading')),
     )
@@ -722,175 +570,128 @@ function renderEmpty(
       React.createElement('p', { className: 'drs-empty-hint' }, t('empty.noWorkspaceHint')),
     )
   }
-  if (state.scan === null) {
-    return React.createElement('div', { className: 'drs-empty' },
-      React.createElement('p', { className: 'drs-empty-title' }, t('empty.loading')),
-    )
-  }
-  if (searching && shown.length === 0) {
-    return React.createElement('div', { className: 'drs-empty' },
-      React.createElement('p', { className: 'drs-empty-title' }, t('empty.noSearch', { query })),
-    )
-  }
   if (state.scan.repos.length === 0) {
     return React.createElement('div', { className: 'drs-empty' },
       React.createElement('p', { className: 'drs-empty-title' }, t('empty.noRepos')),
       React.createElement('p', { className: 'drs-empty-hint' }, t('empty.noReposHint')),
     )
   }
-  if (shown.length === 0) {
+  if (chain.length === 0) {
     return React.createElement('div', { className: 'drs-empty' },
-      React.createElement('p', { className: 'drs-empty-title' }, t('repositories.empty')),
+      React.createElement('p', { className: 'drs-empty-title' },
+        searching ? t('empty.noSearch', { query }) : t('empty.noScripts')),
     )
   }
   return null
 }
 
-/** Props of the row renderer. */
-interface RenderRowsInput {
-  readonly repos: readonly RepoEntry[]
-  readonly chain: readonly Row[]
-  readonly tabbable: string | null
-  readonly expanded: readonly string[]
-  readonly collapsedPackages: readonly string[]
-  readonly searching: boolean
-  readonly state: StoreState
+/** Props one row renderer receives. */
+interface RowRenderInput {
+  readonly row: Row
   readonly t: Translate
-  readonly recents: readonly RecentEntry[]
+  readonly state: StoreState
+  readonly tabbable: string | null
   readonly focused: string | null
-  readonly onToggleRepo: (repo: RepoEntry, open?: boolean) => void
-  readonly onTogglePackage: (repoRelPath: string, pkgRelPath: string, open?: boolean) => void
+  readonly collapsed: boolean
+  readonly recents: readonly ResolvedRecent[]
+  readonly scripts: readonly ScriptPair[]
   readonly onKeyDown: (event: React.KeyboardEvent<HTMLElement>, row: Row) => void
-  readonly onLaunch: (repoRelPath: string, pkg: PackageEntry, script: ScriptEntry) => void
-  readonly onHide: (repo: RepoEntry) => void
-  readonly onRemoveRecent: (entry: RecentEntry) => void
+  readonly onToggleCollapsed: (next?: boolean) => void
+  readonly onLaunchRecent: (entry: ResolvedRecent) => void
+  readonly onForgetRecent: (entry: ResolvedRecent) => void
+  readonly onLaunchScript: (pair: ScriptPair) => void
 }
 
-/** Render every visible repository with its groups and scripts. */
-function renderRows(input: RenderRowsInput): React.ReactNode[] {
-  const nodes: React.ReactNode[] = []
-  const t = input.t
-  for (const repo of input.repos) {
-    const repoRow: Row = { kind: 'repo', repoRelPath: repo.relPath }
-    const repoKeyValue = rowKey(repoRow)
-    const open = input.searching || input.expanded.includes(repo.relPath)
-    const count = allScripts(repo).length
-    const showRecents = open && !input.searching
-    const recents = showRecents ? recentPairs(repo, input.recents) : []
-    const bodyId = `drs-repo-body-${repo.relPath === '' ? 'root' : repo.relPath.replace(/[^\w-]+/gu, '-')}`
-
-    nodes.push(React.createElement('div', { key: `repo-${repo.relPath}`, className: 'drs-repo' },
-      React.createElement('div', { className: 'drs-repo-head' },
-        React.createElement('div', {
-          role: 'button',
-          className: 'drs-repo-toggle',
-          'data-row-key': repoKeyValue,
-          tabIndex: input.tabbable === repoKeyValue ? 0 : -1,
-          'aria-expanded': open,
-          'aria-controls': bodyId,
-          onClick: () => input.onToggleRepo(repo),
-          onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => input.onKeyDown(event, repoRow),
-        },
-        React.createElement('span', { className: 'drs-chevron', 'data-open': open },
-          React.createElement(ChevronRight)),
-        React.createElement('span', { className: 'drs-repo-title' },
-          React.createElement('span', { className: 'drs-repo-name' }, repo.name),
-          React.createElement('span', { className: 'drs-repo-meta' }, repo.relPath === '' ? '.' : repo.relPath),
-        ),
-        React.createElement('span', { className: 'drs-repo-count' }, String(count)),
-        ),
-        input.searching
-          ? null
-          : React.createElement('button', {
-            type: 'button',
-            className: 'drs-icon-btn',
-            tabIndex: -1,
-            title: t('action.removeRepo'),
-            'aria-label': `${t('action.removeRepo')} ${repo.name}`,
-            onClick: () => input.onHide(repo),
-          }, React.createElement(TrashGlyph)),
-      ),
-      open
-        ? React.createElement('div', { id: bodyId, className: 'drs-repo-body' },
-          recents.length > 0
-            ? React.createElement('div', { className: 'drs-recent' },
-              React.createElement('p', { className: 'drs-recent-title' }, t('section.recent')),
-              recents.map(item => renderRecentRow(input, repo, item)),
-            )
-            : null,
-          renderPackages(input, repo),
-        )
-        : null,
-    ))
-  }
-  return nodes
-}
-
-/** Render one repository's package groups. */
-function renderPackages(input: RenderRowsInput, repo: RepoEntry): React.ReactNode[] {
-  const groups: React.ReactNode[] = []
-  const multi = repo.packages.length > 1
-  for (const pkg of repo.packages) {
-    if (pkg.scripts.length === 0) continue
-    const key = packageKey(repo.relPath, pkg.relPath)
-    const collapsed = !input.searching && input.collapsedPackages.includes(key)
-    const packageRow: Row = { kind: 'package', repoRelPath: repo.relPath, packageRelPath: pkg.relPath }
-    const packageKeyValue = rowKey(packageRow)
-    const rows = collapsed ? [] : pkg.scripts.map((script) => {
-      const scriptRow: Row = {
-        kind: 'script',
-        repoRelPath: repo.relPath,
-        packageRelPath: pkg.relPath,
-        script: script.name,
-      }
-      return renderScriptRow(input, repo, pkg, script, scriptRow)
-    })
-    groups.push(React.createElement('div', { key: pkg.relPath, className: 'drs-pkg' },
-      multi
-        ? React.createElement('div', {
-          role: 'button',
-          className: 'drs-pkg-head',
-          'data-row-key': packageKeyValue,
-          tabIndex: input.tabbable === packageKeyValue ? 0 : -1,
-          'aria-expanded': !collapsed,
-          onClick: () => input.onTogglePackage(repo.relPath, pkg.relPath),
-          onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => input.onKeyDown(event, packageRow),
-        },
-        React.createElement('span', { className: 'drs-pkg-chevron', 'data-open': !collapsed },
-          collapsed ? React.createElement(ChevronRight) : React.createElement(ChevronDown)),
-        React.createElement('span', { className: 'drs-pkg-name' },
-          pkg.relPath === '' ? pkg.packageName ?? input.t('section.root') : pkg.relPath),
-        React.createElement('span', { className: 'drs-pkg-count' }, String(pkg.scripts.length)),
-        )
-        : null,
-      rows,
-    ))
-  }
-  if (groups.length === 0) {
-    groups.push(React.createElement('p', { key: 'empty', className: 'drs-empty-hint' }, input.t('empty.noScripts')))
-  }
-  return groups
-}
-
-/** Render one script row: run control, name, and command preview. */
-function renderScriptRow(
-  input: RenderRowsInput,
-  repo: RepoEntry,
-  pkg: PackageEntry,
-  script: ScriptEntry,
-  row: Extract<Row, { kind: 'script' }>,
-): React.ReactElement {
-  const { t, state } = input
+/** Render one row of the chain. */
+function renderRow(input: RowRenderInput): React.ReactNode {
+  const { row, t, state, tabbable } = input
   const key = rowKey(row)
+  const tab = tabbable === key ? 0 : -1
+
+  if (row.kind === 'recentGroup') {
+    return React.createElement('div', { key, className: 'drs-section-head' },
+      React.createElement('button', {
+        type: 'button',
+        className: 'drs-section-toggle',
+        'data-row-key': key,
+        tabIndex: tab,
+        'aria-expanded': !input.collapsed,
+        onClick: () => input.onToggleCollapsed(),
+        onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => input.onKeyDown(event, row),
+      },
+      React.createElement('span', { className: 'drs-section-chevron', 'data-open': !input.collapsed },
+        React.createElement(ChevronRight)),
+      React.createElement('span', { className: 'drs-section-name' }, t('section.recent')),
+      React.createElement('span', { className: 'drs-section-count' },
+        t('section.scripts', { count: input.recents.length })),
+      ),
+    )
+  }
+
+  if (row.kind === 'recent') {
+    const entry = input.recents.find(candidate => candidate.repoRelPath === row.repoRelPath
+      && candidate.pkg.relPath === row.packageRelPath
+      && candidate.script.name === row.script)
+    if (entry === undefined) return null
+    const running = isRunning(state, {
+      repoRelPath: entry.repoRelPath,
+      packageRelPath: entry.pkg.relPath,
+      script: entry.script.name,
+    })
+    return React.createElement('div', {
+      key,
+      className: 'drs-row drs-row-recent',
+      'data-row-key': key,
+      'data-focused': input.focused === key,
+      tabIndex: tab,
+      'aria-label': `${entry.script.name} — ${entry.script.command}`,
+      onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => input.onKeyDown(event, row),
+    },
+    React.createElement('span', { className: 'drs-row-glyph' }, React.createElement(ClockGlyph)),
+    React.createElement('span', { className: 'drs-row-main' },
+      React.createElement('span', { className: 'drs-row-title' },
+        `${entry.pkg.relPath === '' ? 'root' : entry.pkg.relPath}: ${entry.script.name}`),
+      React.createElement('span', { className: 'drs-row-command' }, entry.script.command),
+    ),
+    React.createElement('span', { className: 'drs-row-ago' }, agoText(formatAgo(entry.at, Date.now()), t)),
+    React.createElement('span', { className: 'drs-badge' }, entry.repoName),
+    React.createElement('button', {
+      type: 'button',
+      className: 'drs-icon-btn',
+      tabIndex: -1,
+      title: t('action.removeRecent'),
+      'aria-label': `${t('action.removeRecent')} ${entry.script.name}`,
+      onClick: (event: React.MouseEvent) => {
+        event.stopPropagation()
+        input.onForgetRecent(entry)
+      },
+    }, React.createElement(TrashGlyph)),
+    React.createElement('button', {
+      type: 'button',
+      className: 'drs-run-btn',
+      tabIndex: -1,
+      disabled: running,
+      title: running ? t('action.running') : `${t('action.run')} ${entry.script.name}`,
+      'aria-label': `${t('action.run')} ${entry.script.name}`,
+      onClick: (event: React.MouseEvent) => {
+        event.stopPropagation()
+        input.onLaunchRecent(entry)
+      },
+    }, running ? React.createElement('span', { className: 'drs-running-dot' }) : React.createElement(PlayGlyph)),
+    )
+  }
+
+  const pair = input.scripts.find(candidate => candidate.script.name === row.script)
+  if (pair === undefined) return null
   const running = isRunning(state, row)
   const starting = !running && store.isStarting(key)
   return React.createElement('div', {
     key,
-    className: 'drs-script',
+    className: 'drs-row',
     'data-row-key': key,
     'data-focused': input.focused === key,
-    tabIndex: input.tabbable === key ? 0 : -1,
-    'aria-label': `${script.name} — ${script.command}`,
+    tabIndex: tab,
+    'aria-label': `${pair.script.name} — ${pair.script.command}`,
     onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => input.onKeyDown(event, row),
   },
   React.createElement('button', {
@@ -898,82 +699,154 @@ function renderScriptRow(
     className: 'drs-run-btn',
     tabIndex: -1,
     disabled: running || starting,
-    title: running ? t('action.running') : starting ? t('action.starting') : `${t('action.run')} ${script.name}`,
+    title: running ? t('action.running') : starting ? t('action.starting') : `${t('action.run')} ${pair.script.name}`,
     'aria-label': running
-      ? `${t('action.running')} ${script.name}`
-      : starting ? `${t('action.starting')} ${script.name}` : `${t('action.run')} ${script.name}`,
+      ? `${t('action.running')} ${pair.script.name}`
+      : starting ? `${t('action.starting')} ${pair.script.name}` : `${t('action.run')} ${pair.script.name}`,
     'aria-busy': starting,
     onClick: (event: React.MouseEvent) => {
       event.stopPropagation()
-      input.onLaunch(repo.relPath, pkg, script)
+      input.onLaunchScript(pair)
     },
   }, running || starting
     ? React.createElement('span', { className: 'drs-running-dot' })
     : React.createElement(PlayGlyph)),
-  React.createElement('span', { className: 'drs-script-main' },
-    React.createElement('span', { className: 'drs-script-name' }, script.name),
-    React.createElement('span', { className: 'drs-script-command' }, script.command),
+  React.createElement('span', { className: 'drs-row-main' },
+    React.createElement('span', { className: 'drs-row-title' },
+      `${pair.pkg.relPath === '' ? 'root' : pair.pkg.relPath}: ${pair.script.name}`),
+    React.createElement('span', { className: 'drs-row-command' }, pair.script.command),
   ),
   )
 }
 
-/** Render one recent command with its own delete control. */
-function renderRecentRow(
-  input: RenderRowsInput,
-  repo: RepoEntry,
-  item: ScriptPair,
-): React.ReactElement {
-  const { t, state } = input
-  const row: Extract<Row, { kind: 'recent' }> = {
-    kind: 'recent',
-    repoRelPath: repo.relPath,
-    packageRelPath: item.pkg.relPath,
-    script: item.script.name,
+/** One picker entry. */
+interface PickerEntry {
+  readonly key: string
+  readonly label: string
+  readonly detail: string
+  readonly selected: boolean
+  readonly onPick: () => void
+}
+
+/** Props of the picker layer. */
+interface PickerProps {
+  readonly t: Translate
+  readonly kind: 'workspace' | 'repo'
+  readonly options: readonly PickerEntry[]
+  readonly onClose: () => void
+}
+
+/**
+ * A local dropdown anchored under the toolbar: a filter box and a list.
+ *
+ * It is not a portal, so it moves with the panel instead of covering the app;
+ * the height is bounded and the list scrolls inside it.
+ */
+function Picker({ t, kind, options, onClose }: PickerProps): React.ReactElement {
+  const [filter, setFilter] = React.useState('')
+  const [active, setActive] = React.useState(0)
+  const listRef = React.useRef<HTMLDivElement | null>(null)
+  const inputRef = React.useRef<HTMLInputElement | null>(null)
+
+  const needle = filter.trim().toLowerCase()
+  const visible = needle === ''
+    ? options
+    : options.filter(option => option.label.toLowerCase().includes(needle)
+      || option.detail.toLowerCase().includes(needle))
+
+  React.useEffect(() => {
+    inputRef.current?.focus()
+  }, [])
+
+  React.useEffect(() => {
+    const element = listRef.current?.querySelector<HTMLElement>('[data-active="true"]')
+    element?.scrollIntoView({ block: 'nearest' })
+  }, [active, filter])
+
+  React.useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        onClose()
+      }
+    }
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => { document.removeEventListener('keydown', onKeyDown, true) }
+  }, [onClose])
+
+  const pick = (index: number): void => {
+    const option = visible[index]
+    if (option === undefined) return
+    option.onPick()
   }
-  const key = rowKey(row)
-  const running = isRunning(state, {
-    kind: 'script',
-    repoRelPath: repo.relPath,
-    packageRelPath: item.pkg.relPath,
-    script: item.script.name,
-  })
-  return React.createElement('div', {
-    key,
-    className: 'drs-script drs-script-recent',
-    'data-row-key': key,
-    'data-focused': input.focused === key,
-    tabIndex: input.tabbable === key ? 0 : -1,
-    'aria-label': `${item.script.name} — ${item.script.command}`,
-    onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => input.onKeyDown(event, row),
-  },
-  React.createElement('button', {
-    type: 'button',
-    className: 'drs-run-btn',
-    tabIndex: -1,
-    disabled: running,
-    title: running ? t('action.running') : `${t('action.run')} ${item.script.name}`,
-    'aria-label': `${t('action.run')} ${item.script.name}`,
-    onClick: () => input.onLaunch(repo.relPath, item.pkg, item.script),
-  }, running
-    ? React.createElement('span', { className: 'drs-running-dot' })
-    : React.createElement(PlayGlyph)),
-  React.createElement('span', { className: 'drs-script-main' },
-    React.createElement('span', { className: 'drs-script-name' }, item.script.name),
-    React.createElement('span', { className: 'drs-script-command' },
-      item.pkg.relPath === '' ? item.pkg.name : item.pkg.relPath),
-  ),
-  React.createElement('button', {
-    type: 'button',
-    className: 'drs-icon-btn',
-    tabIndex: -1,
-    title: t('action.removeRecent'),
-    'aria-label': `${t('action.removeRecent')} ${item.script.name}`,
-    onClick: () => input.onRemoveRecent({
-      repoRelPath: repo.relPath,
-      packageRelPath: item.pkg.relPath,
-      script: item.script.name,
-      at: 0,
+
+  return React.createElement(React.Fragment, null,
+    React.createElement('div', {
+      className: 'drs-picker-backdrop',
+      onMouseDown: (event: React.MouseEvent) => {
+        if (event.target === event.currentTarget) onClose()
+      },
     }),
-  }, React.createElement(TrashGlyph)),
+    React.createElement('div', {
+      className: 'drs-picker',
+      role: 'dialog',
+      'aria-label': kind === 'workspace' ? t('workspace.label') : t('picker.repo'),
+    },
+    React.createElement('div', { className: 'drs-picker-head' },
+      React.createElement('input', {
+        ref: inputRef,
+        className: 'drs-picker-filter',
+        type: 'text',
+        value: filter,
+        placeholder: kind === 'workspace' ? t('picker.filterWorkspace') : t('picker.filterRepo'),
+        'aria-label': kind === 'workspace' ? t('picker.filterWorkspace') : t('picker.filterRepo'),
+        onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
+          setFilter(event.target.value)
+          setActive(0)
+        },
+        onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => {
+          if (event.key === 'ArrowDown') {
+            event.preventDefault()
+            setActive(index => Math.min(index + 1, visible.length - 1))
+            return
+          }
+          if (event.key === 'ArrowUp') {
+            event.preventDefault()
+            setActive(index => Math.max(index - 1, 0))
+            return
+          }
+          if (event.key === 'Enter') {
+            event.preventDefault()
+            pick(active)
+          }
+        },
+      }),
+    ),
+    React.createElement('div', {
+      ref: listRef,
+      className: 'drs-picker-list',
+      role: 'listbox',
+      'aria-label': kind === 'workspace' ? t('workspace.label') : t('picker.repo'),
+    },
+    visible.length === 0
+      ? React.createElement('p', { className: 'drs-picker-empty' }, t('picker.noMatch'))
+      : visible.map((option, index) => React.createElement('div', {
+        key: option.key,
+        className: 'drs-picker-row',
+        role: 'option',
+        'aria-selected': option.selected,
+        'data-active': index === active,
+        onMouseEnter: () => setActive(index),
+        onClick: () => option.onPick(),
+      },
+      React.createElement(FolderGlyph),
+      React.createElement('span', { className: 'drs-picker-name' }, option.label),
+      React.createElement('span', { className: 'drs-picker-detail' }, option.detail),
+      )),
+    ),
+    )
   )
 }
+
+/** Re-exported so the entry module can type its picker callbacks. */
+export type { FocusTarget }

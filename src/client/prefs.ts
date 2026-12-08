@@ -1,6 +1,7 @@
 /**
- * Browser-local preferences: which repositories are hidden, which commands were
- * run recently, and whether the run card is minimised.
+ * Browser-local preferences: the selected target per workspace, which commands
+ * were run recently, whether the Recent group is collapsed, and whether the run
+ * card is minimised.
  *
  * These are per-machine presentation choices, so they live in `localStorage`
  * rather than the Host; a private window or a full storage fails silently and
@@ -19,30 +20,54 @@ export interface RecentEntry {
 const MAX_RECENT = 12
 
 /** The whole persisted document. */
+/** One remembered picker selection. */
+export interface StoredTarget {
+  readonly repoRelPath: string
+  readonly packageRelPath: string
+}
+
 interface Prefs {
-  hidden: Record<string, string[]>
   recent: Record<string, RecentEntry[]>
   minimized: boolean
   /** Workspace the panel opened last, so a restart reopens the same one. */
   lastRoot: string | null
+  /** The package the panel was focused on, per workspace. */
+  target: Record<string, StoredTarget>
+  /** Whether the Recent group is collapsed, per workspace. */
+  recentCollapsed: Record<string, boolean>
 }
 
 const STORAGE_KEY = 'dsh-run-scripts:v1'
 
 /** Read the document, tolerating absent or corrupt storage. */
 function load(): Prefs {
-  const empty: Prefs = { hidden: {}, recent: {}, minimized: false, lastRoot: null }
+  const empty: Prefs = {
+    recent: {},
+    minimized: false,
+    lastRoot: null,
+    target: {},
+    recentCollapsed: {},
+  }
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY)
     if (raw === null) return empty
     const parsed = JSON.parse(raw) as unknown
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return empty
     const record = parsed as Record<string, unknown>
-    const hidden: Record<string, string[]> = {}
-    if (record.hidden !== null && typeof record.hidden === 'object' && !Array.isArray(record.hidden)) {
-      for (const [root, value] of Object.entries(record.hidden as Record<string, unknown>)) {
-        if (!Array.isArray(value)) continue
-        hidden[root] = value.filter((item): item is string => typeof item === 'string')
+    const target: Record<string, StoredTarget> = {}
+    if (record.target !== null && typeof record.target === 'object' && !Array.isArray(record.target)) {
+      for (const [root, value] of Object.entries(record.target as Record<string, unknown>)) {
+        if (value === null || typeof value !== 'object') continue
+        const entry = value as Record<string, unknown>
+        if (typeof entry.repoRelPath !== 'string' || typeof entry.packageRelPath !== 'string') continue
+        target[root] = { repoRelPath: entry.repoRelPath, packageRelPath: entry.packageRelPath }
+      }
+    }
+    const recentCollapsed: Record<string, boolean> = {}
+    if (record.recentCollapsed !== null && typeof record.recentCollapsed === 'object'
+      && !Array.isArray(record.recentCollapsed)) {
+      for (const [root, value] of Object.entries(record.recentCollapsed as Record<string, unknown>)) {
+        if (value === true) recentCollapsed[root] = true
       }
     }
     const recent: Record<string, RecentEntry[]> = {}
@@ -67,10 +92,11 @@ function load(): Prefs {
       }
     }
     return {
-      hidden,
       recent,
       minimized: record.minimized === true,
       lastRoot: typeof record.lastRoot === 'string' && record.lastRoot !== '' ? record.lastRoot : null,
+      target,
+      recentCollapsed,
     }
   } catch {
     return empty
@@ -86,16 +112,32 @@ function save(value: Prefs): void {
   }
 }
 
-/** Read one workspace's hidden repository paths. */
-export function hiddenRepos(root: string): string[] {
-  return load().hidden[root] ?? []
+/** Read the package the panel was focused on in one workspace. */
+export function selectedTarget(root: string): StoredTarget | null {
+  return load().target[root] ?? null
 }
 
-/** Replace one workspace's hidden repository paths. */
-export function setHiddenRepos(root: string, paths: readonly string[]): void {
+/** Remember the package the panel is focused on in one workspace. */
+export function setSelectedTarget(root: string, target: StoredTarget): void {
   const value = load()
-  if (paths.length === 0) delete value.hidden[root]
-  else value.hidden[root] = [...new Set(paths)]
+  const current = value.target[root]
+  if (current !== undefined
+    && current.repoRelPath === target.repoRelPath
+    && current.packageRelPath === target.packageRelPath) return
+  value.target[root] = target
+  save(value)
+}
+
+/** Read whether the Recent group is collapsed in one workspace. */
+export function recentCollapsed(root: string): boolean {
+  return load().recentCollapsed[root] === true
+}
+
+/** Remember whether the Recent group is collapsed in one workspace. */
+export function setRecentCollapsed(root: string, collapsed: boolean): void {
+  const value = load()
+  if (collapsed) value.recentCollapsed[root] = true
+  else delete value.recentCollapsed[root]
   save(value)
 }
 

@@ -1,6 +1,18 @@
 /** Host plugin configuration, declared as a Schemastery object so DSH projects field forms. */
 import Schema from '@deepseek-ai/schemastery'
+import { formatChord, parseChord } from './chord.ts'
 import type { PackageManagerChoice } from './protocol.ts'
+
+/** Built-in chords, used as schema defaults and as the client's first registration. */
+export const DEFAULT_SHORTCUTS = {
+  panel: 'primary+shift+KeyR',
+  workspace: 'primary+shift+KeyW',
+  repo: 'primary+shift+KeyK',
+  search: 'primary+shift+KeyF',
+} as const
+
+/** The configuration key holding each shortcut. */
+export const SHORTCUT_KEYS = ['shortcutPanel', 'shortcutWorkspace', 'shortcutRepo', 'shortcutSearch'] as const
 
 /** Normalized configuration the Host code reads. */
 export interface RunScriptsConfig {
@@ -26,6 +38,14 @@ export interface RunScriptsConfig {
   scanCacheSeconds: number
   /** How long a finished run is kept, in seconds. */
   retainFinishedSeconds: number
+  /** Chord that opens the panel from anywhere. */
+  shortcutPanel: string
+  /** Chord that focuses the workspace picker while the panel is open. */
+  shortcutWorkspace: string
+  /** Chord that focuses the repository picker while the panel is open. */
+  shortcutRepo: string
+  /** Chord that focuses the script search box while the panel is open. */
+  shortcutSearch: string
 }
 
 export const Config: Schema<RunScriptsConfig> = Schema.object({
@@ -51,12 +71,21 @@ export const Config: Schema<RunScriptsConfig> = Schema.object({
     .description('How long one workspace scan result is reused.'),
   retainFinishedSeconds: Schema.natural().min(0).max(3600).default(60)
     .description('How long a finished run stays visible to the browser half.'),
+  shortcutPanel: Schema.string().default(DEFAULT_SHORTCUTS.panel)
+    .description('Chord that opens the panel from anywhere, e.g. primary+shift+KeyR.'),
+  shortcutWorkspace: Schema.string().default(DEFAULT_SHORTCUTS.workspace)
+    .description('Chord that focuses the workspace picker, e.g. primary+shift+KeyW.'),
+  shortcutRepo: Schema.string().default(DEFAULT_SHORTCUTS.repo)
+    .description('Chord that focuses the repository picker, e.g. primary+shift+KeyK.'),
+  shortcutSearch: Schema.string().default(DEFAULT_SHORTCUTS.search)
+    .description('Chord that focuses the script search box, e.g. primary+shift+KeyF.'),
 })
 /** How one configuration field is validated when the browser half writes it. */
 type FieldSpec =
   | { readonly kind: 'int'; readonly min: number; readonly max: number }
   | { readonly kind: 'bool' }
   | { readonly kind: 'enum'; readonly values: readonly string[] }
+  | { readonly kind: 'chord' }
 
 /** Every writable field, with the bounds the schema declares. */
 export const CONFIG_FIELDS: Readonly<Record<keyof RunScriptsConfig, FieldSpec>> = {
@@ -71,6 +100,10 @@ export const CONFIG_FIELDS: Readonly<Record<keyof RunScriptsConfig, FieldSpec>> 
   scanTimeoutMs: { kind: 'int', min: 1000, max: 120000 },
   scanCacheSeconds: { kind: 'int', min: 0, max: 600 },
   retainFinishedSeconds: { kind: 'int', min: 0, max: 3600 },
+  shortcutPanel: { kind: 'chord' },
+  shortcutWorkspace: { kind: 'chord' },
+  shortcutRepo: { kind: 'chord' },
+  shortcutSearch: { kind: 'chord' },
 }
 
 /** Outcome of checking one browser-submitted configuration change. */
@@ -81,6 +114,26 @@ export type ConfigPatchResult =
 /** Answer whether a value is a known field name. */
 function isConfigKey(key: string): key is keyof RunScriptsConfig {
   return Object.hasOwn(CONFIG_FIELDS, key)
+}
+
+/**
+ * Refuse two commands sharing one chord.
+ *
+ * The shortcuts service throws on overlapping defaults, so a duplicate would
+ * turn a configuration save into a failed registration for every command.
+ * @param patch - the accepted subset of one change.
+ * @returns a message naming the collision, or `null` when every chord is unique.
+ */
+function findDuplicateChord(patch: Partial<Record<keyof RunScriptsConfig, unknown>>): string | null {
+  const seen = new Map<string, string>()
+  for (const key of SHORTCUT_KEYS) {
+    const value = patch[key]
+    if (typeof value !== 'string') continue
+    const previous = seen.get(value)
+    if (previous !== undefined) return `${previous} and ${key} cannot share ${value}`
+    seen.set(value, key)
+  }
+  return null
 }
 
 /**
@@ -119,7 +172,18 @@ export function validateConfigPatch(patch: Record<string, unknown>): ConfigPatch
         accepted[key] = raw
         break
       }
+      case 'chord': {
+        if (typeof raw !== 'string') return { ok: false, message: `${key} must be a shortcut string` }
+        const binding = parseChord(raw)
+        if (binding === null) {
+          return { ok: false, message: `${key} is not a usable chord (expected e.g. primary+shift+KeyK)` }
+        }
+        accepted[key] = formatChord(binding)
+        break
+      }
     }
   }
+  const duplicate = findDuplicateChord(accepted)
+  if (duplicate !== null) return { ok: false, message: duplicate }
   return { ok: true, value: accepted as Partial<RunScriptsConfig> }
 }

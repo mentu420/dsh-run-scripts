@@ -1,9 +1,11 @@
-/** The keyboard row chain: ordering, collapse, and movement. */
+/** The panel's row chain, its pure helpers, and the picker target model. */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { PackageEntry, RepoEntry } from '../src/protocol.ts'
 import {
-  buildRowChain, firstRow, hasRow, indexOfRow, lastRow, packageKey, recentPairs, rowKey, stepRow,
+  buildRowChain, filterRecents, filterScripts, firstRow, formatAgo, hasRow, indexOfRow,
+  lastRow, packageOf, resolveRecents, resolveTarget, rowKey, stepRow, targetLabel,
+  targetsOf, type ResolvedRecent, type ScriptPair, type Target,
 } from '../src/client/rows.ts'
 
 /** Build one package with the given script names. */
@@ -23,104 +25,157 @@ function repo(relPath: string, packages: PackageEntry[]): RepoEntry {
   return { name: relPath === '' ? 'root' : relPath, relPath, dir: `/repo/${relPath}`, packages }
 }
 
-/** Build one package with N generated script names. */
-function pkgWithN(relPath: string, count: number): PackageEntry {
-  return pkg(relPath, Array.from({ length: count }, (_, index) => `s${String(index)}`))
+/** A monorepo and a single-package repository. */
+const MONOREPO = repo('platform', [pkg('', ['build']), pkg('apps/web', ['dev', 'test'])])
+const SINGLE = repo('plain', [pkg('', ['start', 'lint'])])
+const REPOS = [MONOREPO, SINGLE]
+
+/** Script pairs of one package. */
+function pairs(packageEntry: PackageEntry): ScriptPair[] {
+  return packageEntry.scripts.map(script => ({ pkg: packageEntry, script }))
 }
 
-/** The two-repository fixture used by most cases. */
-const MONOREPO = repo('platform', [
-  pkg('', ['build']),
-  pkg('apps/web', ['dev', 'test']),
-  pkg('apps/admin', ['dev']),
-])
-const SINGLE = repo('plain', [pkg('', ['start', 'lint'])])
+/** A resolved recent command. */
+function recentOf(repoRelPath: string, packageRelPath: string, script: string, at: number): ResolvedRecent {
+  const owner = REPOS.find(candidate => candidate.relPath === repoRelPath)
+  const owner_pkg = owner?.packages.find(candidate => candidate.relPath === packageRelPath)
+  const found = owner_pkg?.scripts.find(candidate => candidate.name === script)
+  assert.ok(owner !== undefined && owner_pkg !== undefined && found !== undefined)
+  return { repoRelPath, repoName: owner.name, pkg: owner_pkg, script: found, at }
+}
 
 /** Row keys of a chain, for readable assertions. */
 function keys(chain: ReturnType<typeof buildRowChain>): string[] {
   return chain.map(rowKey)
 }
 
-describe('buildRowChain', () => {
-  test('a closed repository contributes only its header', () => {
-    const chain = buildRowChain({ repos: [SINGLE, MONOREPO], expandedRepos: [], collapsedPackages: [], searching: false })
-    assert.deepEqual(keys(chain), ['repo\u0000plain', 'repo\u0000platform'])
-  })
-
-  test('an open single-package repository lists its scripts without a package row', () => {
-    const chain = buildRowChain({ repos: [SINGLE], expandedRepos: ['plain'], collapsedPackages: [], searching: false })
-    assert.deepEqual(keys(chain), [
-      'repo\u0000plain',
-      'script\u0000plain\u0000\u0000start',
-      'script\u0000plain\u0000\u0000lint',
+describe('targets', () => {
+  test('every package of every repository becomes one target, root package first', () => {
+    assert.deepEqual(targetsOf(REPOS), [
+      { repoRelPath: 'platform', packageRelPath: '' },
+      { repoRelPath: 'platform', packageRelPath: 'apps/web' },
+      { repoRelPath: 'plain', packageRelPath: '' },
     ])
   })
 
-  test('an open monorepo lists every package header before its scripts', () => {
-    const chain = buildRowChain({ repos: [MONOREPO], expandedRepos: ['platform'], collapsedPackages: [], searching: false })
+  test('a root package is labelled by its repository, a sub-package by its path', () => {
+    assert.equal(targetLabel({ repoRelPath: 'platform', packageRelPath: '' }, REPOS), 'platform')
+    assert.equal(targetLabel({ repoRelPath: 'platform', packageRelPath: 'apps/web' }, REPOS), 'platform › apps/web')
+  })
+
+  test('a remembered target that still exists is kept', () => {
+    const remembered: Target = { repoRelPath: 'platform', packageRelPath: 'apps/web' }
+    assert.deepEqual(resolveTarget(remembered, REPOS), remembered)
+  })
+
+  test('a stale target falls back to the first one', () => {
+    const stale: Target = { repoRelPath: 'gone', packageRelPath: '' }
+    assert.deepEqual(resolveTarget(stale, REPOS), { repoRelPath: 'platform', packageRelPath: '' })
+    assert.deepEqual(resolveTarget(null, REPOS), { repoRelPath: 'platform', packageRelPath: '' })
+  })
+
+  test('an empty scan resolves to nothing', () => {
+    assert.equal(resolveTarget(null, []), null)
+    assert.equal(packageOf({ repoRelPath: 'x', packageRelPath: '' }, []), null)
+  })
+})
+
+describe('formatAgo', () => {
+  const now = 1_700_000_000_000
+
+  test('under a minute reads as now', () => {
+    assert.deepEqual(formatAgo(now - 59_000, now), { unit: 'now', value: 0 })
+    assert.deepEqual(formatAgo(now, now), { unit: 'now', value: 0 })
+  })
+
+  test('minutes, hours and days use the largest whole unit', () => {
+    assert.deepEqual(formatAgo(now - 60_000, now), { unit: 'minute', value: 1 })
+    assert.deepEqual(formatAgo(now - 59 * 60_000, now), { unit: 'minute', value: 59 })
+    assert.deepEqual(formatAgo(now - 60 * 60_000, now), { unit: 'hour', value: 1 })
+    assert.deepEqual(formatAgo(now - 23 * 3_600_000, now), { unit: 'hour', value: 23 })
+    assert.deepEqual(formatAgo(now - 24 * 3_600_000, now), { unit: 'day', value: 1 })
+  })
+
+  test('a future instant never reads as negative', () => {
+    assert.deepEqual(formatAgo(now + 5_000, now), { unit: 'now', value: 0 })
+  })
+})
+
+describe('buildRowChain', () => {
+  const target: Target = { repoRelPath: 'platform', packageRelPath: 'apps/web' }
+  const scripts = pairs(MONOREPO.packages[1] as PackageEntry)
+  const recents = [
+    recentOf('platform', 'apps/web', 'dev', 3),
+    recentOf('plain', '', 'lint', 2),
+  ]
+
+  test('an open Recent group leads the chain, then the target scripts', () => {
+    const chain = buildRowChain({ scripts, recents, recentsCollapsed: false, target })
     assert.deepEqual(keys(chain), [
-      'repo\u0000platform',
-      'package\u0000platform\u0000',
-      'script\u0000platform\u0000\u0000build',
-      'package\u0000platform\u0000apps/web',
+      'recentGroup',
+      'recent\u0000platform\u0000apps/web\u0000dev',
+      'recent\u0000plain\u0000\u0000lint',
       'script\u0000platform\u0000apps/web\u0000dev',
       'script\u0000platform\u0000apps/web\u0000test',
-      'package\u0000platform\u0000apps/admin',
-      'script\u0000platform\u0000apps/admin\u0000dev',
     ])
   })
 
-  test('a collapsed package keeps its header and drops its scripts', () => {
-    const chain = buildRowChain({
-      repos: [MONOREPO],
-      expandedRepos: ['platform'],
-      collapsedPackages: [packageKey('platform', 'apps/web')],
-      searching: false,
-    })
+  test('a collapsed Recent group keeps its header and drops its rows', () => {
+    const chain = buildRowChain({ scripts, recents, recentsCollapsed: true, target })
     assert.deepEqual(keys(chain), [
-      'repo\u0000platform',
-      'package\u0000platform\u0000',
-      'script\u0000platform\u0000\u0000build',
-      'package\u0000platform\u0000apps/web',
-      'package\u0000platform\u0000apps/admin',
-      'script\u0000platform\u0000apps/admin\u0000dev',
+      'recentGroup',
+      'script\u0000platform\u0000apps/web\u0000dev',
+      'script\u0000platform\u0000apps/web\u0000test',
     ])
   })
 
-  test('searching forces every group open', () => {
+  test('without recent commands there is no group header', () => {
+    const chain = buildRowChain({ scripts, recents: [], recentsCollapsed: false, target })
+    assert.deepEqual(keys(chain), [
+      'script\u0000platform\u0000apps/web\u0000dev',
+      'script\u0000platform\u0000apps/web\u0000test',
+    ])
+  })
+
+  test('searching keeps both groups: the filtered recents stay visible', () => {
+    const filtered = filterRecents(recents, 'dev')
     const chain = buildRowChain({
-      repos: [MONOREPO],
-      expandedRepos: [],
-      collapsedPackages: [packageKey('platform', 'apps/web')],
-      searching: true,
+      scripts: filterScripts(scripts, 'dev'),
+      recents: filtered,
+      // The panel passes `collapsed && !searching`, so a search always opens the
+      // group even when the user had collapsed it.
+      recentsCollapsed: false,
+      target,
     })
+    assert.equal(hasRow(chain, 'recent\u0000platform\u0000apps/web\u0000dev'), true)
     assert.equal(hasRow(chain, 'script\u0000platform\u0000apps/web\u0000dev'), true)
-    assert.equal(hasRow(chain, 'script\u0000platform\u0000\u0000build'), true)
   })
 
-  test('a package without scripts contributes nothing', () => {
-    const chain = buildRowChain({
-      repos: [repo('thin', [pkg('', []), pkg('apps/x', ['dev'])])],
-      expandedRepos: ['thin'],
-      collapsedPackages: [],
-      searching: false,
-    })
-    // A package with no scripts is not a row at all: there is nothing to open.
+  test('a null target yields only the recent rows', () => {
+    const chain = buildRowChain({ scripts: [], recents, recentsCollapsed: false, target: null })
     assert.deepEqual(keys(chain), [
-      'repo\u0000thin',
-      'package\u0000thin\u0000apps/x',
-      'script\u0000thin\u0000apps/x\u0000dev',
+      'recentGroup',
+      'recent\u0000platform\u0000apps/web\u0000dev',
+      'recent\u0000plain\u0000\u0000lint',
     ])
   })
 })
 
 describe('movement', () => {
-  const chain = buildRowChain({ repos: [SINGLE, MONOREPO], expandedRepos: ['plain', 'platform'], collapsedPackages: [], searching: false })
+  const target: Target = { repoRelPath: 'platform', packageRelPath: 'apps/web' }
+  const chain = buildRowChain({
+    scripts: pairs(MONOREPO.packages[1] as PackageEntry),
+    recents: [recentOf('plain', '', 'lint', 1)],
+    recentsCollapsed: false,
+    target,
+  })
 
-  test('steps forward and backward across packages and repositories', () => {
-    assert.equal(rowKey(stepRow(chain, 'repo\u0000plain', 1) ?? firstRow(chain) as never), 'script\u0000plain\u0000\u0000start')
-    assert.equal(rowKey(stepRow(chain, 'script\u0000plain\u0000\u0000lint', 1) ?? firstRow(chain) as never), 'repo\u0000platform')
-    assert.equal(rowKey(stepRow(chain, 'repo\u0000platform', -1) ?? firstRow(chain) as never), 'script\u0000plain\u0000\u0000lint')
+  test('steps forward and backward across the group boundary', () => {
+    assert.equal(rowKey(stepRow(chain, 'recentGroup', 1) as never), 'recent\u0000plain\u0000\u0000lint')
+    assert.equal(rowKey(stepRow(chain, 'recent\u0000plain\u0000\u0000lint', 1) as never),
+      'script\u0000platform\u0000apps/web\u0000dev')
+    assert.equal(rowKey(stepRow(chain, 'script\u0000platform\u0000apps/web\u0000dev', -1) as never),
+      'recent\u0000plain\u0000\u0000lint')
   })
 
   test('does not wrap at either end', () => {
@@ -131,108 +186,58 @@ describe('movement', () => {
   test('an unknown key has no neighbour', () => {
     assert.equal(indexOfRow(chain, 'script\u0000ghost\u0000\u0000x'), -1)
     assert.equal(stepRow(chain, 'script\u0000ghost\u0000\u0000x', 1), null)
-    assert.equal(hasRow(chain, 'script\u0000ghost\u0000\u0000x'), false)
-  })
-
-  test('first and last rows are the chain ends', () => {
-    assert.equal(rowKey(firstRow(chain) as never), 'repo\u0000plain')
-    assert.equal(rowKey(lastRow(chain) as never), 'script\u0000platform\u0000apps/admin\u0000dev')
   })
 
   test('an empty chain has no rows', () => {
-    const empty = buildRowChain({ repos: [], expandedRepos: [], collapsedPackages: [], searching: false })
+    const empty = buildRowChain({ scripts: [], recents: [], recentsCollapsed: false, target: null })
     assert.equal(firstRow(empty), null)
     assert.equal(lastRow(empty), null)
-    assert.equal(hasRow(empty, 'repo\u0000x'), false)
   })
 })
-describe('recent rows', () => {
-  /** Recent commands of the fixture monorepo, newest first. */
-  const recent = [
-    { repoRelPath: 'platform', packageRelPath: 'apps/web', script: 'dev', at: 3 },
-    { repoRelPath: 'platform', packageRelPath: '', script: 'build', at: 2 },
-    { repoRelPath: 'plain', packageRelPath: '', script: 'lint', at: 1 },
-  ]
 
-  test('recent commands sit directly under an open repository header', () => {
-    const chain = buildRowChain({
-      repos: [MONOREPO],
-      expandedRepos: ['platform'],
-      collapsedPackages: [],
-      searching: false,
-      recent,
-    })
-    assert.deepEqual(keys(chain).slice(0, 4), [
-      'repo\u0000platform',
-      'recent\u0000platform\u0000apps/web\u0000dev',
-      'recent\u0000platform\u0000\u0000build',
-      'package\u0000platform\u0000',
-    ])
-  })
-
-  test('a closed repository contributes no recent rows', () => {
-    const chain = buildRowChain({
-      repos: [MONOREPO],
-      expandedRepos: [],
-      collapsedPackages: [],
-      searching: false,
-      recent,
-    })
-    assert.deepEqual(keys(chain), ['repo\u0000platform'])
-  })
-
-  test('searching hides the recent block because packages render open', () => {
-    const chain = buildRowChain({
-      repos: [MONOREPO],
-      expandedRepos: ['platform'],
-      collapsedPackages: [],
-      searching: true,
-      recent,
-    })
-    assert.equal(hasRow(chain, 'recent\u0000platform\u0000apps/web\u0000dev'), false)
-    assert.equal(hasRow(chain, 'script\u0000platform\u0000apps/web\u0000dev'), true)
-  })
-
-  test('recent rows are reachable with the arrow keys', () => {
-    const chain = buildRowChain({
-      repos: [MONOREPO],
-      expandedRepos: ['platform'],
-      collapsedPackages: [],
-      searching: false,
-      recent,
-    })
-    const first = stepRow(chain, 'repo\u0000platform', 1)
-    assert.equal(rowKey(first as never), 'recent\u0000platform\u0000apps/web\u0000dev')
-    const second = stepRow(chain, rowKey(first as never), 1)
-    assert.equal(rowKey(second as never), 'recent\u0000platform\u0000\u0000build')
-    const back = stepRow(chain, rowKey(second as never), -1)
-    assert.equal(rowKey(back as never), 'recent\u0000platform\u0000apps/web\u0000dev')
-  })
-
-  test('recentPairs filters by repository, de-duplicates and skips unknown scripts', () => {
-    const pairs = recentPairs(MONOREPO, [
+describe('resolveRecents', () => {
+  test('drops commands whose repository, package or script no longer exists', () => {
+    const resolved = resolveRecents([
       { repoRelPath: 'platform', packageRelPath: 'apps/web', script: 'dev', at: 5 },
-      { repoRelPath: 'platform', packageRelPath: 'apps/web', script: 'dev', at: 4 },
-      { repoRelPath: 'platform', packageRelPath: 'apps/gone', script: 'dev', at: 3 },
-      { repoRelPath: 'platform', packageRelPath: '', script: 'absent', at: 2 },
-      { repoRelPath: 'plain', packageRelPath: '', script: 'start', at: 1 },
-      { repoRelPath: 'platform', packageRelPath: 'apps/admin', script: 'dev', at: 0 },
-    ])
-    assert.deepEqual(pairs.map(pair => [pair.pkg.relPath, pair.script.name]), [
-      ['apps/web', 'dev'],
-      ['apps/admin', 'dev'],
+      { repoRelPath: 'platform', packageRelPath: 'apps/gone', script: 'dev', at: 4 },
+      { repoRelPath: 'platform', packageRelPath: 'apps/web', script: 'absent', at: 3 },
+      { repoRelPath: 'ghost', packageRelPath: '', script: 'dev', at: 2 },
+      { repoRelPath: 'plain', packageRelPath: '', script: 'lint', at: 1 },
+    ], REPOS)
+    assert.deepEqual(resolved.map(entry => [entry.repoRelPath, entry.script.name]), [
+      ['platform', 'dev'],
+      ['plain', 'lint'],
     ])
   })
 
-  test('recentPairs caps the block at six entries', () => {
-    const pkg = pkgWithN('apps/many', 10)
-    const repo = { ...MONOREPO, packages: [pkg] }
-    const entries = Array.from({ length: 10 }, (_, index) => ({
-      repoRelPath: repo.relPath,
-      packageRelPath: pkg.relPath,
-      script: `s${String(index)}`,
-      at: index,
-    }))
-    assert.equal(recentPairs(repo, entries).length, 6)
+  test('de-duplicates one target and honours the limit', () => {
+    const entries = [
+      { repoRelPath: 'platform', packageRelPath: 'apps/web', script: 'dev', at: 9 },
+      { repoRelPath: 'platform', packageRelPath: 'apps/web', script: 'dev', at: 8 },
+      { repoRelPath: 'plain', packageRelPath: '', script: 'lint', at: 7 },
+    ]
+    assert.equal(resolveRecents(entries, REPOS).length, 2)
+    assert.equal(resolveRecents(entries, REPOS, 1).length, 1)
+  })
+})
+
+describe('filtering', () => {
+  const scripts = pairs(MONOREPO.packages[1] as PackageEntry)
+  const recents = [recentOf('platform', 'apps/web', 'dev', 1), recentOf('plain', '', 'lint', 2)]
+
+  test('a blank query keeps everything', () => {
+    assert.equal(filterScripts(scripts, '  ').length, 2)
+    assert.equal(filterRecents(recents, '').length, 2)
+  })
+
+  test('script name and command both match', () => {
+    assert.deepEqual(filterScripts(scripts, 'dev').map(pair => pair.script.name), ['dev'])
+    assert.deepEqual(filterScripts(scripts, 'run test').map(pair => pair.script.name), ['test'])
+  })
+
+  test('recent commands also match on repository name', () => {
+    assert.deepEqual(filterRecents(recents, 'plain').map(entry => entry.script.name), ['lint'])
+    assert.deepEqual(filterRecents(recents, 'run dev').map(entry => entry.script.name), ['dev'])
+    assert.deepEqual(filterRecents(recents, 'nothing'), [])
   })
 })

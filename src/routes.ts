@@ -157,7 +157,17 @@ export function registerRoutes(deps: RouteDeps): () => Promise<void> {
     for (const entry of deps.workspaces()) {
       workspaces.push({ id: entry.id, title: entry.title, path: await canonical(entry.path) })
     }
-    const snapshot: StateSnapshot = { workspaces, runs: deps.runs.list(), version: PKG_VERSION }
+    const snapshot: StateSnapshot = {
+      workspaces,
+      runs: deps.runs.list(),
+      version: PKG_VERSION,
+      shortcuts: {
+        panel: deps.config.shortcutPanel,
+        workspace: deps.config.shortcutWorkspace,
+        repo: deps.config.shortcutRepo,
+        search: deps.config.shortcutSearch,
+      },
+    }
     return ok(snapshot)
   }
 

@@ -106,11 +106,20 @@ export interface ConfigSnapshot {
 /** A configuration value as the browser half exchanges it. */
 export type JsonConfigValue = number | boolean | string
 
+/** The chords this profile is configured to use, as configured strings. */
+export interface ShortcutConfig {
+  readonly panel: string
+  readonly workspace: string
+  readonly repo: string
+  readonly search: string
+}
+
 /** `GET /state` payload. */
 export interface StateSnapshot {
   readonly workspaces: readonly WorkspaceOption[]
   readonly runs: readonly RunSummary[]
   readonly version: string
+  readonly shortcuts: ShortcutConfig
 }
 
 /** Error codes the routes answer with. */

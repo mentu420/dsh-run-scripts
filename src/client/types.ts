@@ -61,6 +61,19 @@ export interface ShortcutsServiceLike {
   describeBinding(binding: unknown): { readonly keys: readonly string[] }
 }
 
+/** What the main-panel selector hook exposes to a plugin. */
+export interface PanelInfoLike {
+  readonly activePanelId: string | null
+}
+
+/** Layout service face, with the panel selector the focus commands need. */
+export interface LayoutServiceLikeWithInfo extends LayoutServiceLike {
+  readonly panelInfo: {
+    getSnapshot(): PanelInfoLike
+    subscribe(listener: () => void): () => void
+  }
+}
+
 /** Session list snapshot the panel selects from. */
 export interface SessionListSnapshotLike {
   readonly ids: readonly string[]
