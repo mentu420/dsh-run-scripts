@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **Layout rework.** The panel now focuses one target instead of paging through
+  every repository. A single toolbar row holds the workspace picker, the
+  repository picker (which lists every package of a monorepo, one entry each) and
+  a script search box; below it, a collapsible **Recent** group lists the
+  workspace's recent commands across projects, then the target's own scripts.
+- **Search filters both groups.** Searching no longer hides Recent: each group
+  keeps the entries that match, and the Recent group opens automatically while a
+  query is active.
+- **Four configurable shortcuts.** `⌘⇧R` opens the panel, `⌘⇧W` focuses the
+  workspace picker, `⌘⇧K` the repository picker and `⌘⇧F` the script search. All
+  four are editable in the bundle's Configure page, and the panel shows the
+  configured keycaps. The three focus shortcuts act only while the panel is open.
+- **Removed** the workspace-wide search over repository and package names, and
+  the hide/show-repository control with its checklist dialog; picking a target
+  replaces both.
 - The card's middle control restarts a running script instead of stopping it: the
   old process group exits, then the same command launches again.
 - The bundle page offers **Configure** (`plugins.bundle.config`): the everyday

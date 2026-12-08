@@ -9,33 +9,26 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { PKG_NAME } from './route.ts'
+import type { CommandAction, CommandKey } from './client/shortcut.ts'
 import { HeaderAnchor } from './client/anchor.tsx'
 import { RunScriptsCard } from './client/cards.tsx'
 import { RunScriptsConfigPage } from './client/config-page.tsx'
 import { RunScriptsIcon } from './client/icons.tsx'
 import { EN, NS, ZH } from './client/locale.ts'
 import { RunScriptsPanel } from './client/panel.tsx'
-import { followShortcut } from './client/shortcut.ts'
+import { registerCommands } from './client/shortcut.ts'
 import { store } from './client/store.ts'
 import { installStyles } from './client/styles.ts'
 import type {
-  LayoutServiceLike, LocaleServiceLike, ShortcutCommandLike, ShortcutsServiceLike, SlotsServiceLike, Translate,
+  LayoutServiceLike, LayoutServiceLikeWithInfo, LocaleServiceLike, ShortcutsServiceLike, SlotsServiceLike, Translate,
 } from './client/types.ts'
 
 /** Sidebar entry id; the same id keys the main panel. */
 const PANEL_ID = 'run-scripts'
-/** Shortcut command id. */
-const SHORTCUT_ID = 'run-scripts.open'
 
 /** Declared dependencies: without slots and locale this half registers nothing. */
 export const inject = ['slots', 'locale']
 
-/**
- * Default chord. `web:linux` is deliberately absent: the Web allowlist for
- * Linux admits only a fixed handful of combinations, and declaring an
- * inadmissible default makes `register()` throw for every profile.
- */
-const DEFAULT_BINDING = { code: 'KeyR', modifiers: ['primary', 'shift'] as const }
 
 /**
  * Mount the browser half.
@@ -91,36 +84,47 @@ export function apply(ctx: Context): void {
   ctx.inject(['shortcuts', 'layout'], (scope) => {
     const shortcuts = scope.get('shortcuts') as ShortcutsServiceLike | undefined
     if (shortcuts === undefined) return
-    const layout = scope.get('layout') as LayoutServiceLike | undefined
-    const command: ShortcutCommandLike = {
-      id: SHORTCUT_ID,
-      label: () => translate('shortcut.open'),
-      aliases: ['run scripts', 'scripts', 'run script'],
-      defaults: {
-        'desktop:macos': DEFAULT_BINDING,
-        'desktop:windows': DEFAULT_BINDING,
-        'desktop:linux': DEFAULT_BINDING,
-        'web:macos': DEFAULT_BINDING,
-        'web:windows': DEFAULT_BINDING,
-      },
-      // Fire from the composer and the terminal too: the panel is a navigation
-      // target, and waiting for a non-input focus makes the shortcut feel dead.
-      regions: ['page', 'editable', 'terminal'],
-      modals: [],
-      resolve: () => ({
-        status: 'handled',
-        run: () => {
-          layout?.selectPanel(PANEL_ID)
-          store.requestFocus()
-        },
-      }),
+    const layout = scope.get('layout') as LayoutServiceLikeWithInfo | undefined
+
+    /** Answer whether this plugin's panel is the one on screen. */
+    const isPanelActive = (): boolean => layout?.panelInfo.getSnapshot().activePanelId === PANEL_ID
+
+    /** Run one command's action. */
+    const run = (action: CommandAction): void => {
+      layout?.selectPanel(PANEL_ID)
+      if (action === 'open') store.requestFocus('list')
+      else if (action === 'workspace') store.requestFocus('workspace')
+      else if (action === 'repo') store.requestFocus('repo')
+      else store.requestFocus('search')
     }
-    try {
-      scope.effect(() => shortcuts.register(command), 'run-scripts: shortcut')
-      scope.effect(() => followShortcut(shortcuts, SHORTCUT_ID), 'run-scripts: shortcut keys')
-    } catch (error) {
-      // A refused registration used to fail silently; surface it in the panel.
-      store.setShortcutError(error instanceof Error ? error.message : String(error))
-    }
+
+    const label = (key: CommandKey): string => translate(`shortcut.${key}`)
+
+    // Register with the built-in chords first so the shortcuts work before the
+    // first `/state` answer; re-register when the configuration differs.
+    let dispose = registerCommands(
+      { shortcuts, label, isPanelActive, run, reportError: message => store.setShortcutError(message) },
+      null,
+    )
+    scope.effect(() => () => { dispose() }, 'run-scripts: shortcuts')
+
+    scope.effect(() => {
+      let applied = ''
+      const sync = (): void => {
+        const config = store.getSnapshot().shortcuts
+        if (config === null) return
+        const signature = `${config.panel}|${config.workspace}|${config.repo}|${config.search}`
+        if (signature === applied) return
+        applied = signature
+        dispose()
+        dispose = registerCommands(
+          { shortcuts, label, isPanelActive, run, reportError: message => store.setShortcutError(message) },
+          config,
+        )
+      }
+      sync()
+      const off = store.subscribe(sync)
+      return () => { off() }
+    }, 'run-scripts: configured shortcuts')
   })
 }

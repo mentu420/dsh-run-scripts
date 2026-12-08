@@ -10,6 +10,8 @@
  * scripts stop, which the form states before the button.
  */
 import * as React from 'react'
+import { DEFAULT_SHORTCUTS } from '../config.ts'
+import { chordKeycaps, parseChord } from '../chord.ts'
 import type { ConfigSnapshot, JsonConfigValue } from '../protocol.ts'
 import { ApiError, fetchConfig, saveConfig } from './api.ts'
 import type { Translate } from './types.ts'
@@ -24,7 +26,7 @@ interface ConfigPageProps {
 interface FieldSpec {
   readonly key: string
   readonly label: string
-  readonly kind: 'int' | 'bool' | 'enum'
+  readonly kind: 'int' | 'bool' | 'enum' | 'chord'
   readonly min?: number
   readonly max?: number
   readonly values?: readonly string[]
@@ -38,6 +40,10 @@ const FIELDS: readonly FieldSpec[] = [
   { key: 'retainFinishedSeconds', label: 'config.retainFinishedSeconds', kind: 'int', min: 0, max: 3600 },
   { key: 'packageManager', label: 'config.packageManager', kind: 'enum', values: ['auto', 'npm', 'pnpm', 'yarn', 'bun'] },
   { key: 'includeNonGitFolders', label: 'config.includeNonGitFolders', kind: 'bool' },
+  { key: 'shortcutPanel', label: 'config.shortcutPanel', kind: 'chord' },
+  { key: 'shortcutWorkspace', label: 'config.shortcutWorkspace', kind: 'chord' },
+  { key: 'shortcutRepo', label: 'config.shortcutRepo', kind: 'chord' },
+  { key: 'shortcutSearch', label: 'config.shortcutSearch', kind: 'chord' },
 ]
 
 /** Read one numeric or textual value out of the snapshot. */
@@ -145,7 +151,9 @@ function ConfigForm({ t }: { readonly t: Translate }): React.ReactElement {
     const current = state.draft[field.key] ?? valueOf(snapshot, field.key)
     return React.createElement('div', { key: field.key, className: 'drs-cfg-row' },
       React.createElement('span', { className: 'drs-cfg-label' }, t(field.label)),
-      field.kind === 'bool'
+      field.kind === 'chord'
+        ? renderChord(field, current, readOnly, t, edit)
+        : field.kind === 'bool'
         ? React.createElement('input', {
           type: 'checkbox',
           checked: current === true,
@@ -200,6 +208,50 @@ function ConfigForm({ t }: { readonly t: Translate }): React.ReactElement {
           onClick: () => { void save() },
         }, state.saving ? t('config.saving') : t('config.save')),
       ),
+  )
+}
+
+/**
+ * Render one shortcut row: the configured text, its keycaps, and whether it parses.
+ *
+ * The chord is validated here as well as on the Host so the user sees the problem
+ * before saving; the Host is still the authority and refuses the same strings.
+ * @param field - the configuration field.
+ * @param current - the draft or stored value.
+ * @param readOnly - whether this profile can write configuration.
+ * @param t - translator.
+ * @param edit - records one draft edit.
+ */
+function renderChord(
+  field: FieldSpec,
+  current: JsonConfigValue | undefined,
+  readOnly: boolean,
+  t: Translate,
+  edit: (key: string, value: JsonConfigValue) => void,
+): React.ReactElement {
+  const text = typeof current === 'string' ? current : ''
+  const binding = parseChord(text)
+  const keycaps = binding === null ? [] : chordKeycaps(binding, 'macos')
+  return React.createElement('div', { key: field.key, className: 'drs-cfg-row' },
+    React.createElement('span', { className: 'drs-cfg-label' }, t(field.label)),
+    React.createElement('span', { className: 'drs-cfg-chord' },
+      React.createElement('input', {
+        className: 'drs-cfg-chord-input',
+        type: 'text',
+        value: text,
+        spellCheck: false,
+        disabled: readOnly,
+        'aria-label': t(field.label),
+        'aria-invalid': binding === null,
+        title: binding === null ? t('config.chordInvalid') : keycaps.join(''),
+        placeholder: DEFAULT_SHORTCUTS[field.key as keyof typeof DEFAULT_SHORTCUTS] ?? '',
+        onChange: (event: React.ChangeEvent<HTMLInputElement>) => edit(field.key, event.target.value),
+      }),
+      binding === null
+        ? React.createElement('span', { className: 'drs-cfg-error' }, t('config.chordInvalid'))
+        : React.createElement('span', { className: 'drs-cfg-keycaps' },
+          keycaps.map((cap, index) => React.createElement('kbd', { key: index }, cap))),
+    ),
   )
 }
 

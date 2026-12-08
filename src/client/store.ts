@@ -7,7 +7,7 @@
  * run table; this store only mirrors it and translates user intent into route
  * calls.
  */
-import type { RunStatus, RunSummary, ScanResult, WorkspaceOption } from '../protocol.ts'
+import type { RunStatus, RunSummary, ScanResult, ShortcutConfig, WorkspaceOption } from '../protocol.ts'
 import { ApiError, closeRun, fetchScan, fetchState, startRun, stopRun } from './api.ts'
 import { cardMinimized, pushRecentRun, setCardMinimized, setLastWorkspace } from './prefs.ts'
 
@@ -50,6 +50,8 @@ export interface StoreState {
   readonly workspaces: readonly WorkspaceOption[]
   readonly version: string
   readonly runs: readonly RunSummary[]
+  /** Chords the Host configuration asks for; the client re-registers on change. */
+  readonly shortcuts: ShortcutConfig | null
   /** Workspace currently scanned, as an absolute path. */
   readonly root: string | null
   readonly scan: ScanResult | null
@@ -65,6 +67,9 @@ export interface StoreState {
   readonly lastFailure: FailureRecord | null
   /** Bumped when a shortcut asks the panel to take focus. */
   readonly focusRequest: number
+  /** Which control the focus request targets. */
+  readonly focusTarget: 'list' | 'workspace' | 'repo' | 'search'
+  /** Bumped every time the focus request must be re-applied. */
   /** Where the conversation header's corner sits, when a Session is open. */
   readonly anchor: CardAnchor | null
   /** Why the global shortcut could not be registered, when it could not. */
@@ -99,6 +104,7 @@ export class RunScriptsStore {
     workspaces: [],
     version: '',
     runs: [],
+    shortcuts: null,
     root: null,
     scan: null,
     scanning: false,
@@ -108,6 +114,7 @@ export class RunScriptsStore {
     notice: null,
     lastFailure: null,
     focusRequest: 0,
+    focusTarget: 'list',
     anchor: null,
     shortcutError: null,
     minimized: cardMinimized(),
@@ -166,6 +173,7 @@ export class RunScriptsStore {
         workspaces: snapshot.workspaces,
         runs: snapshot.runs,
         version: snapshot.version,
+        shortcuts: snapshot.shortcuts,
       })
     } catch (error) {
       this.patch({ bootError: error instanceof ApiError ? error.code : 'network' })
@@ -207,6 +215,7 @@ export class RunScriptsStore {
         workspaces: snapshot.workspaces,
         runs: snapshot.runs,
         version: snapshot.version,
+        shortcuts: snapshot.shortcuts,
         lastFailure: failure,
         notice: newest === undefined
           ? this.state.notice
@@ -435,9 +444,12 @@ export class RunScriptsStore {
     this.patch({ shortcutError: message })
   }
 
-  /** Ask the panel to take keyboard focus, used by the global shortcut. */
-  requestFocus(): void {
-    this.patch({ focusRequest: this.state.focusRequest + 1 })
+  /**
+   * Ask the panel to focus one control.
+   * @param target - the list row, or one of the three toolbar controls.
+   */
+  requestFocus(target: 'list' | 'workspace' | 'repo' | 'search' = 'list'): void {
+    this.patch({ focusRequest: this.state.focusRequest + 1, focusTarget: target })
   }
 
   /** Answer whether one script target has a start request in flight. */

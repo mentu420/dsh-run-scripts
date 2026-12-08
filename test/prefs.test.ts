@@ -54,13 +54,26 @@ describe('prefs', () => {
     assert.equal(prefs.lastWorkspace(), '/w/beta')
   })
 
-  test('hides and restores repositories for one workspace only', () => {
-    assert.deepEqual(prefs.hiddenRepos('/w/alpha'), [])
-    prefs.setHiddenRepos('/w/alpha', ['one', 'two'])
-    assert.deepEqual(prefs.hiddenRepos('/w/alpha'), ['one', 'two'])
-    assert.deepEqual(prefs.hiddenRepos('/w/beta'), [])
-    prefs.setHiddenRepos('/w/alpha', [])
-    assert.deepEqual(prefs.hiddenRepos('/w/alpha'), [])
+  test('remembers the selected target per workspace', () => {
+    assert.equal(prefs.selectedTarget('/w/alpha'), null)
+    prefs.setSelectedTarget('/w/alpha', { repoRelPath: 'platform', packageRelPath: 'apps/web' })
+    assert.deepEqual(prefs.selectedTarget('/w/alpha'), {
+      repoRelPath: 'platform',
+      packageRelPath: 'apps/web',
+    })
+    // Another workspace keeps its own selection.
+    assert.equal(prefs.selectedTarget('/w/beta'), null)
+    prefs.setSelectedTarget('/w/beta', { repoRelPath: '', packageRelPath: '' })
+    assert.deepEqual(prefs.selectedTarget('/w/beta'), { repoRelPath: '', packageRelPath: '' })
+  })
+
+  test('remembers the Recent group collapsed state per workspace', () => {
+    assert.equal(prefs.recentCollapsed('/w/alpha'), false)
+    prefs.setRecentCollapsed('/w/alpha', true)
+    assert.equal(prefs.recentCollapsed('/w/alpha'), true)
+    assert.equal(prefs.recentCollapsed('/w/beta'), false)
+    prefs.setRecentCollapsed('/w/alpha', false)
+    assert.equal(prefs.recentCollapsed('/w/alpha'), false)
   })
 
   test('records recent commands newest first and de-duplicates the target', () => {

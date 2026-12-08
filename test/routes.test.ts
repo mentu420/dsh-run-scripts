@@ -269,3 +269,49 @@ describe('configuration routes', { skip: !hasNpm }, () => {
     assert.equal(status, 400)
   })
 })
+
+describe('state shortcuts', { skip: !hasNpm }, () => {
+  let root = ''
+  let routes: Map<string, CapturedRoute>
+  let runs: RunManager
+
+  before(async () => {
+    root = await realpath(await tempDirectory())
+    await markGit(root, 'alpha')
+    await writeManifest(root, 'alpha', { ping: 'node -e "console.log(\'pong\')"' })
+    const captured = captureFetch()
+    routes = captured.routes
+    runs = new RunManager(testConfig())
+    registerRoutes({
+      config: testConfig({
+        shortcutPanel: 'primary+shift+KeyR',
+        shortcutWorkspace: 'primary+shift+KeyW',
+        shortcutRepo: 'primary+shift+KeyK',
+        shortcutSearch: 'primary+shift+KeyF',
+      }),
+      runs,
+      workspaces: () => [{ id: 'w1', title: 'Workspace', path: root }],
+      fetch: captured.fetch,
+    })
+  })
+
+  after(async () => {
+    runs.dispose()
+    await removeDirectory(root)
+  })
+
+  test('reports the configured chords so the client can register them', async () => {
+    const { status, body } = await call(routes, '/state', undefined, 'GET')
+    assert.equal(status, 200)
+    const envelope = body as {
+      ok: true
+      value: { shortcuts: Record<string, string> }
+    }
+    assert.deepEqual(envelope.value.shortcuts, {
+      panel: 'primary+shift+KeyR',
+      workspace: 'primary+shift+KeyW',
+      repo: 'primary+shift+KeyK',
+      search: 'primary+shift+KeyF',
+    })
+  })
+})
