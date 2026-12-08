@@ -11,7 +11,7 @@
   keeps the entries that match, and the Recent group opens automatically while a
   query is active.
 - **Four configurable shortcuts.** `⌘⇧R` opens the panel, `⌘⇧W` focuses the
-  workspace picker, `⌘⇧K` the repository picker and `⌘⇧F` the script search. All
+  workspace picker, `⌘⇧K` the repository picker and `⌘⇧S` the script search. All
   four are editable in the bundle's Configure page, and the panel shows the
   configured keycaps. The three focus shortcuts act only while the panel is open.
 - **Removed** the workspace-wide search over repository and package names, and

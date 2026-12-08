@@ -8,7 +8,7 @@
  * leaving every command dead.
  */
 import { DEFAULT_SHORTCUTS } from '../config.ts'
-import { chordDefaults, chordKeycaps, parseChord, type ChordBinding } from '../chord.ts'
+import { chordDefaults, chordKeycaps, formatChord, parseChord, type ChordBinding } from '../chord.ts'
 import type { ShortcutConfig } from '../protocol.ts'
 import type { ShortcutsServiceLike } from './types.ts'
 
@@ -116,7 +116,8 @@ export function registerCommands(host: ShortcutHost, config: ShortcutConfig | nu
       setKeycaps(key, chordKeycaps(binding, host.shortcuts.platform))
       return true
     } catch (error) {
-      failures.push(`${COMMAND_IDS[key]}: ${error instanceof Error ? error.message : String(error)}`)
+      const detail = error instanceof Error ? error.message : String(error)
+      failures.push(`${COMMAND_IDS[key]} (${formatChord(binding)}): ${detail}`)
       return false
     }
   }

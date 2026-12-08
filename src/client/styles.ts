@@ -387,6 +387,8 @@ export const STYLES = `
 .drs-section-chevron { flex: none; color: var(--dsw-alias-label-tertiary); transition: transform 0.15s ease; }
 .drs-section-chevron[data-open='true'] { transform: rotate(90deg); }
 .drs-section-name { color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 500; }
+.drs-section-static { cursor: default; }
+@media (hover: hover) { .drs-section-static:hover { background: transparent; } }
 .drs-section-count { flex: 1; color: var(--dsw-alias-label-caption); font-size: 11px; }
 .drs-row {
   display: flex;
@@ -411,10 +413,16 @@ export const STYLES = `
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.drs-row-ago { flex: none; color: var(--dsw-alias-label-tertiary); font-size: 11px; }
+.drs-row-ago {
+  flex: none;
+  min-width: 56px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  text-align: right;
+}
 .drs-badge {
   flex: none;
-  max-width: 120px;
+  max-width: 180px;
   overflow: hidden;
   padding: 1px 7px;
   border-radius: 9px;
