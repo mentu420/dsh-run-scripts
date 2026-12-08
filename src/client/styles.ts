@@ -51,7 +51,23 @@ export const STYLES = `
 .drs-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
 .drs-toolbar-spacer { flex: 1; min-width: 8px; }
 
-.drs-search { flex: 1; min-width: 140px; }
+.drs-search {
+  box-sizing: border-box;
+  flex: 1;
+  min-width: 140px;
+  height: 32px;
+  padding: 0 10px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+}
+.drs-search:focus {
+  outline: none;
+  border-color: var(--dsw-alias-state-business-primary);
+}
 
 .drs-search::placeholder { color: var(--dsw-alias-label-caption); }
 
@@ -95,8 +111,13 @@ export const STYLES = `
   outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 2px;
 }
-.drs-search:focus-visible, 
-
+/* Rows and section headers are dense list items: an inset ring marks focus
+   without drawing a box around the whole row. */
+.drs-row:focus-visible,
+.drs-section-toggle:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+}
 .drs-stats { margin: 0 0 12px; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 20px; }
 .drs-warning {
   display: flex;
@@ -304,13 +325,14 @@ export const STYLES = `
 /* ---- picker: a local dropdown anchored under the toolbar ---- */
 .drs-picker-backdrop { position: fixed; inset: 0; z-index: 40; }
 .drs-picker {
-  position: absolute;
+  /* Fixed: the left/top come from the trigger's measured rect, so the layer
+     follows the button when the panel scrolls or the column resizes. */
+  position: fixed;
   z-index: 41;
-  left: clamp(24px, 4vw, 48px);
-  top: 148px;
   display: flex;
   flex-direction: column;
-  width: min(380px, calc(100vw - 48px));
+  width: min(380px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
   max-height: 320px;
   overflow: hidden;
   border: 0.5px solid var(--dsw-alias-border-l2);
@@ -413,9 +435,16 @@ export const STYLES = `
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.drs-row-when {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  color: var(--dsw-alias-label-tertiary);
+}
 .drs-row-ago {
   flex: none;
-  min-width: 56px;
+  min-width: 52px;
   color: var(--dsw-alias-label-tertiary);
   font-size: 11px;
   text-align: right;

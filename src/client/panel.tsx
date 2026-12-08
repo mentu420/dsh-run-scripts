@@ -105,6 +105,8 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
   const [focusTicket, setFocusTicket] = React.useState(0)
   const pendingFocus = React.useRef<string | null>(null)
   const [picker, setPicker] = React.useState<'workspace' | 'repo' | null>(null)
+  // The layer is absolutely positioned, so it needs the trigger's own rect.
+  const [pickerAnchor, setPickerAnchor] = React.useState<{ left: number; top: number } | null>(null)
 
   React.useEffect(() => {
     store.attach()
@@ -202,13 +204,13 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
       return
     }
     if (target === 'workspace') {
-      setPicker('workspace')
       workspaceRef.current?.focus()
+      openPicker('workspace')
       return
     }
     if (target === 'repo') {
-      setPicker('repo')
       repoRef.current?.focus()
+      openPicker('repo')
       return
     }
     const first = firstRow(chain)
@@ -225,6 +227,22 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
     const timer = window.setTimeout(() => { store.clearNotice(at) }, 4000)
     return () => { window.clearTimeout(timer) }
   }, [transientNotice, state.notice])
+
+  /**
+   * Open one picker under its trigger.
+   * @param which - the workspace or repository picker.
+   */
+  const openPicker = (which: 'workspace' | 'repo'): void => {
+    if (picker === which) {
+      setPicker(null)
+      return
+    }
+    const trigger = which === 'workspace' ? workspaceRef.current : repoRef.current
+    if (trigger === null) return
+    const rect = trigger.getBoundingClientRect()
+    setPickerAnchor({ left: Math.round(rect.left), top: Math.round(rect.bottom + 6) })
+    setPicker(which)
+  }
 
   /** Choose one target and remember it. */
   const chooseTarget = (next: Target): void => {
@@ -376,7 +394,7 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
       'aria-haspopup': 'listbox',
       'aria-expanded': picker === 'workspace',
       title: capHint(t('workspace.label'), capOf('workspace')),
-      onClick: () => setPicker(picker === 'workspace' ? null : 'workspace'),
+      onClick: () => openPicker('workspace'),
     },
     React.createElement(FolderGlyph),
     React.createElement('span', { className: 'drs-select-text' },
@@ -390,7 +408,7 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
       'aria-expanded': picker === 'repo',
       disabled: pickerOptions.length === 0,
       title: capHint(t('picker.repo'), capOf('repo')),
-      onClick: () => setPicker(picker === 'repo' ? null : 'repo'),
+      onClick: () => openPicker('repo'),
     },
     React.createElement(FolderGlyph),
     React.createElement('span', { className: 'drs-select-text' },
@@ -421,11 +439,12 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
     }),
   )
 
-  const pickerLayer = picker === null
+  const pickerLayer = picker === null || pickerAnchor === null
     ? null
     : React.createElement(Picker, {
       t,
       kind: picker,
+      anchor: pickerAnchor,
       options: picker === 'workspace'
         ? state.workspaces.map(option => ({
           key: option.path,
@@ -663,25 +682,8 @@ function renderRow(input: RowRenderInput): React.ReactNode {
       'aria-label': `${entry.script.name} — ${entry.script.command}`,
       onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => input.onKeyDown(event, row),
     },
-    React.createElement('span', { className: 'drs-row-glyph' }, React.createElement(ClockGlyph)),
-    React.createElement('span', { className: 'drs-row-main' },
-      React.createElement('span', { className: 'drs-row-title' }, entry.script.name),
-      React.createElement('span', { className: 'drs-row-command' },
-        `${entry.pkg.relPath === '' ? 'root' : entry.pkg.relPath} · ${entry.script.command}`),
-    ),
-    React.createElement('span', { className: 'drs-row-ago' }, agoText(formatAgo(entry.at, Date.now()), t)),
-    React.createElement('span', { className: 'drs-badge' }, entry.repoName),
-    React.createElement('button', {
-      type: 'button',
-      className: 'drs-icon-btn',
-      tabIndex: -1,
-      title: t('action.removeRecent'),
-      'aria-label': `${t('action.removeRecent')} ${entry.script.name}`,
-      onClick: (event: React.MouseEvent) => {
-        event.stopPropagation()
-        input.onForgetRecent(entry)
-      },
-    }, React.createElement(TrashGlyph)),
+    // The run control leads the row, where the clock used to sit, so a recent
+    // command can be launched from the same spot as one in the list below.
     React.createElement('button', {
       type: 'button',
       className: 'drs-run-btn',
@@ -694,6 +696,29 @@ function renderRow(input: RowRenderInput): React.ReactNode {
         input.onLaunchRecent(entry)
       },
     }, running ? React.createElement('span', { className: 'drs-running-dot' }) : React.createElement(PlayGlyph)),
+    React.createElement('span', { className: 'drs-row-main' },
+      React.createElement('span', { className: 'drs-row-title' }, entry.script.name),
+      React.createElement('span', { className: 'drs-row-command' },
+        `${entry.pkg.relPath === '' ? 'root' : entry.pkg.relPath} · ${entry.script.command}`),
+    ),
+    // The clock moved beside the relative time it describes.
+    React.createElement('span', { className: 'drs-row-when' },
+      React.createElement('span', { className: 'drs-row-glyph' }, React.createElement(ClockGlyph)),
+      React.createElement('span', { className: 'drs-row-ago' },
+        agoText(formatAgo(entry.at, Date.now()), t)),
+    ),
+    React.createElement('span', { className: 'drs-badge' }, entry.repoName),
+    React.createElement('button', {
+      type: 'button',
+      className: 'drs-icon-btn',
+      tabIndex: -1,
+      title: t('action.removeRecent'),
+      'aria-label': `${t('action.removeRecent')} ${entry.script.name}`,
+      onClick: (event: React.MouseEvent) => {
+        event.stopPropagation()
+        input.onForgetRecent(entry)
+      },
+    }, React.createElement(TrashGlyph)),
     )
   }
 
@@ -749,6 +774,8 @@ interface PickerProps {
   readonly t: Translate
   readonly kind: 'workspace' | 'repo'
   readonly options: readonly PickerEntry[]
+  /** Viewport coordinates of the trigger's bottom-left corner. */
+  readonly anchor: { readonly left: number; readonly top: number }
   readonly onClose: () => void
 }
 
@@ -758,7 +785,7 @@ interface PickerProps {
  * It is not a portal, so it moves with the panel instead of covering the app;
  * the height is bounded and the list scrolls inside it.
  */
-function Picker({ t, kind, options, onClose }: PickerProps): React.ReactElement {
+function Picker({ t, kind, options, anchor, onClose }: PickerProps): React.ReactElement {
   const [filter, setFilter] = React.useState('')
   const [active, setActive] = React.useState(0)
   const listRef = React.useRef<HTMLDivElement | null>(null)
@@ -806,6 +833,7 @@ function Picker({ t, kind, options, onClose }: PickerProps): React.ReactElement 
     React.createElement('div', {
       className: 'drs-picker',
       role: 'dialog',
+      style: { left: anchor.left, top: anchor.top },
       'aria-label': kind === 'workspace' ? t('workspace.label') : t('picker.repo'),
     },
     React.createElement('div', { className: 'drs-picker-head' },
