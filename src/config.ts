@@ -8,7 +8,7 @@ export const DEFAULT_SHORTCUTS = {
   panel: 'primary+shift+KeyR',
   workspace: 'primary+shift+KeyW',
   repo: 'primary+shift+KeyK',
-  search: 'primary+shift+KeyF',
+  search: 'primary+shift+KeyS',
 } as const
 
 /** The configuration key holding each shortcut. */

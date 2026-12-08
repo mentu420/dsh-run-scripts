@@ -22,9 +22,9 @@ A workspace usually holds a dozen repositories, and some of them are monorepos: 
 
 ## Showcase
 
-> The panel: a workspace picker, a searchable repository tree, and a run control on every script.
+> The panel: the workspace and repository pickers with the script search on one row, the Recent group, and the selected package's scripts.
 >
-> ![The Run scripts panel with a filtered repository list and its scripts](docs/screenshots/panel.png)
+> ![The Run scripts panel: pickers and search on one row, Recent group, script list](docs/screenshots/panel.png)
 
 > The run card, pinned to the conversation's top-right corner: one row per running script with its detected preview address, restart and close.
 >
@@ -63,6 +63,14 @@ When the profile cannot write configuration (no config editor, or no owning Load
 | `scanTimeoutMs` | `12000` | Time limit for one workspace scan. |
 | `scanCacheSeconds` | `20` | How long one scan result is reused before rescanning. |
 | `retainFinishedSeconds` | `60` | How long a finished run stays visible before it is dropped. |
+| `shortcutPanel` | `primary+shift+KeyR` | Chord that opens the panel from anywhere. |
+| `shortcutWorkspace` | `primary+shift+KeyW` | Chord that focuses the workspace picker while the panel is open. |
+| `shortcutRepo` | `primary+shift+KeyK` | Chord that focuses the repository picker while the panel is open. |
+| `shortcutSearch` | `primary+shift+KeyS` | Chord that focuses the script search while the panel is open. |
+
+A shortcut is written as `modifier+…+Key`: `primary` is ⌘ on macOS and Ctrl
+elsewhere, and the other modifiers are `control`, `alt`, `shift` and `meta`.
+Invalid chords, and two commands sharing one chord, are refused when you save.
 
 To set them by hand instead, patch this plugin's row in your profile's `cordis.patch.yml`:
 
@@ -88,13 +96,23 @@ The Host owns every decision. A scan root must be a workspace the Host already k
 | Key | Action |
 | --- | --- |
 | `Cmd/Ctrl+Shift+R` | Open the panel from anywhere, including the composer |
-| `↑` / `↓` | Move along the rows (repository → recent → package → script) |
-| `←` / `→` | Collapse or expand the focused repository or package group |
-| `Enter` / `Space` | Run the focused script, or toggle the focused group |
-| `Esc` | Close the current repository and return to its header |
+| `Cmd/Ctrl+Shift+W` | Focus the workspace picker |
+| `Cmd/Ctrl+Shift+K` | Focus the repository picker |
+| `Cmd/Ctrl+Shift+S` | Focus the script search |
+| `↑` / `↓` | Move along the rows (Recent group → recent commands → scripts) |
+| `←` / `→` | Collapse or expand the Recent group |
+| `Enter` / `Space` | Run the focused command, or toggle the Recent group |
+| `Esc` | Clear the search, then return to the search box |
 | `Home` / `End` | First or last row |
 
-The tree is one flat row chain with a roving tabindex, so `Tab` enters and leaves it once instead of stepping through every repository. The shortcut is rebindable in **Settings** → **Shortcuts**; if registration ever fails, the panel shows the reason instead of staying silent.
+The first shortcut works everywhere; the three focus shortcuts act only while the
+panel is open. The list is one flat row chain with a roving tabindex, so `Tab`
+enters and leaves it once instead of stepping through every row.
+
+Every shortcut is configurable in **Plugins** → **Run scripts** → **Configure**,
+and the panel shows the keycaps currently in effect. If a chord is refused — for
+example because another command owns it — the panel names the failure instead of
+staying silent.
 
 ## Limits
 
@@ -103,7 +121,8 @@ The tree is one flat row chain with a roving tabindex, so `Tab` enters and leave
 - **Only registered workspaces.** A scan root must be a workspace the Host already knows, and a script must live inside it.
 - **Nothing is persisted on the Host.** Runs live in memory: restarting [DSH] clears the card. Hidden repositories, recent commands and the last workspace live in the browser's `localStorage`.
 - **Preview detection is heuristic.** Only a loopback URL printed by the process is picked up (`localhost`, `127.0.0.1`, `[::1]`, `0.0.0.0`).
-- **Linux browsers have no default shortcut.** The Web allowlist for Linux admits only a fixed set of chords, so `Cmd/Ctrl+Shift+R` is bound on macOS, Windows and the desktop app; on a Linux browser, bind it yourself in **Settings** → **Shortcuts**.
+- **Linux browsers have no default shortcut.** The Web allowlist for Linux admits only a fixed set of chords, so none of the four shortcuts is bound there by default; on a Linux browser, bind them yourself in **Settings** → **Shortcuts**.
+- **The panel shows one package at a time.** That is the point of the picker, but it means a workspace-wide overview of every script is not available in one screen; switch packages with the repository picker instead.
 
 ## Development
 

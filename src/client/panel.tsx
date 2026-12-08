@@ -494,13 +494,18 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
 
   const empty = renderEmpty(state, t, searching, query, chain)
 
-  const list = React.createElement('div', {
-    ref: containerRef,
-    className: 'drs-rows',
-    role: 'group',
-    'aria-label': t('title'),
-  },
-  chain.map(row => renderRow({
+  const scriptSectionHead = target === null
+    ? null
+    : React.createElement('div', { className: 'drs-section-head', role: 'presentation' },
+      React.createElement('span', { className: 'drs-section-toggle drs-section-static' },
+        React.createElement('span', { className: 'drs-section-name' },
+          target.packageRelPath === '' ? t('section.root') : target.packageRelPath),
+        React.createElement('span', { className: 'drs-section-count' },
+          t('section.scripts', { count: visibleScripts.length })),
+      ),
+    )
+
+  const rowNodes: React.ReactNode[] = chain.map(row => renderRow({
     row,
     t,
     state,
@@ -516,7 +521,18 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
     onLaunchScript: (pair) => {
       if (target !== null) launch(target.repoRelPath, pair.pkg, pair.script)
     },
-  })))
+  }))
+  // The script section carries its own heading, inserted before its first row.
+  const firstScript = rowNodes.findIndex(node => React.isValidElement(node)
+    && (node.key as string | null)?.startsWith('script'))
+  if (scriptSectionHead !== null && firstScript !== -1) rowNodes.splice(firstScript, 0, scriptSectionHead)
+
+  const list = React.createElement('div', {
+    ref: containerRef,
+    className: 'drs-rows',
+    role: 'group',
+    'aria-label': t('title'),
+  }, rowNodes)
 
   return React.createElement('div', { className: 'drs-page' },
     React.createElement('div', { className: 'drs-scroll' },
@@ -649,9 +665,9 @@ function renderRow(input: RowRenderInput): React.ReactNode {
     },
     React.createElement('span', { className: 'drs-row-glyph' }, React.createElement(ClockGlyph)),
     React.createElement('span', { className: 'drs-row-main' },
-      React.createElement('span', { className: 'drs-row-title' },
-        `${entry.pkg.relPath === '' ? 'root' : entry.pkg.relPath}: ${entry.script.name}`),
-      React.createElement('span', { className: 'drs-row-command' }, entry.script.command),
+      React.createElement('span', { className: 'drs-row-title' }, entry.script.name),
+      React.createElement('span', { className: 'drs-row-command' },
+        `${entry.pkg.relPath === '' ? 'root' : entry.pkg.relPath} · ${entry.script.command}`),
     ),
     React.createElement('span', { className: 'drs-row-ago' }, agoText(formatAgo(entry.at, Date.now()), t)),
     React.createElement('span', { className: 'drs-badge' }, entry.repoName),
@@ -712,9 +728,9 @@ function renderRow(input: RowRenderInput): React.ReactNode {
     ? React.createElement('span', { className: 'drs-running-dot' })
     : React.createElement(PlayGlyph)),
   React.createElement('span', { className: 'drs-row-main' },
-    React.createElement('span', { className: 'drs-row-title' },
-      `${pair.pkg.relPath === '' ? 'root' : pair.pkg.relPath}: ${pair.script.name}`),
-    React.createElement('span', { className: 'drs-row-command' }, pair.script.command),
+    React.createElement('span', { className: 'drs-row-title' }, pair.script.name),
+    React.createElement('span', { className: 'drs-row-command' },
+      `${pair.pkg.relPath === '' ? 'root' : pair.pkg.relPath} · ${pair.script.command}`),
   ),
   )
 }
