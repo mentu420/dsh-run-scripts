@@ -43,6 +43,17 @@ const CONTROL_KEYS: Readonly<Record<ControlId, string>> = {
   search: rowKey({ kind: 'control', control: 'search' }),
 }
 
+/**
+ * Keys that only move the roving focus.
+ *
+ * Auto-repeat is welcome for these, so holding `↑`/`↓` walks the list instead
+ * of moving one row; `Enter` and `Space` must stay single-shot because they
+ * launch a script.
+ */
+const MOVE_KEYS: ReadonlySet<string> = new Set([
+  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End',
+])
+
 /** One picker option: a target plus its label and script count. */
 interface PickerOption {
   readonly target: Target
@@ -291,6 +302,8 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
   /** Toggle the Recent group and remember the choice. */
   const toggleCollapsed = (next?: boolean): void => {
     const value = next ?? !collapsed
+    // A held arrow key repeats this; only a real change may touch storage.
+    if (value === collapsed) return
     setSharedCollapsed(value)
     if (root !== null) setRecentCollapsed(root, value)
   }
@@ -324,7 +337,8 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
 
   /** Handle every arrow/activation key for one row. */
   const onRowKeyDown = (event: React.KeyboardEvent<HTMLElement>, row: Row): void => {
-    if (event.repeat) return
+    // A held arrow key repeats the move; a held Enter must not run again.
+    if (event.repeat && !MOVE_KEYS.has(event.key)) return
     const move = (delta: number): void => {
       const next = stepRow(chain, rowKey(row), delta)
       if (next !== null) moveFocus(rowKey(next))
