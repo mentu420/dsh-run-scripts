@@ -27,6 +27,18 @@ import type { PanelProps, Translate } from './types.ts'
 /** The three toolbar controls a shortcut can focus. */
 type FocusTarget = 'workspace' | 'repo' | 'search'
 
+/**
+ * Row keys of the toolbar controls.
+ *
+ * They are built once because the focus effect compares keys, and the controls
+ * sit outside the list container the other rows are looked up in.
+ */
+const CONTROL_KEYS: Readonly<Record<ControlId, string>> = {
+  workspace: rowKey({ kind: 'control', control: 'workspace' }),
+  repo: rowKey({ kind: 'control', control: 'repo' }),
+  search: rowKey({ kind: 'control', control: 'search' }),
+}
+
 /** One picker option: a target plus its label and script count. */
 interface PickerOption {
   readonly target: Target
@@ -179,12 +191,19 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
     if (focusTicket === 0) return
     const key = pendingFocus.current
     if (key === null) return
-    const container = containerRef.current
-    if (container === null) return
-    for (const element of container.querySelectorAll<HTMLElement>('[data-row-key]')) {
-      if (element.dataset.rowKey !== key) continue
-      element.focus()
-      return
+    // The toolbar controls live outside the list container, so they are reached
+    // through their own refs; searching `.drs-rows` alone never found them.
+    if (key === CONTROL_KEYS.workspace) workspaceRef.current?.focus()
+    else if (key === CONTROL_KEYS.repo) repoRef.current?.focus()
+    else if (key === CONTROL_KEYS.search) searchRef.current?.focus()
+    else {
+      const container = containerRef.current
+      if (container === null) return
+      for (const element of container.querySelectorAll<HTMLElement>('[data-row-key]')) {
+        if (element.dataset.rowKey !== key) continue
+        element.focus()
+        return
+      }
     }
   }, [focusTicket])
 
