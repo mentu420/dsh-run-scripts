@@ -9,8 +9,12 @@
 import type { PackageEntry, RepoEntry, ScriptEntry } from '../protocol.ts'
 import type { RecentEntry } from './prefs.ts'
 
+/** The toolbar controls, in the order they appear on screen. */
+export type ControlId = 'workspace' | 'repo' | 'search'
+
 /** One focusable row of the panel. */
 export type Row =
+  | { readonly kind: 'control'; readonly control: ControlId }
   | { readonly kind: 'recentGroup' }
   | {
     readonly kind: 'recent'
@@ -57,6 +61,7 @@ export function targetKey(target: Target): string {
 /** Stable key of one row, used for focus bookkeeping and DOM lookup. */
 export function rowKey(row: Row): string {
   switch (row.kind) {
+    case 'control': return `control\u0000${row.control}`
     case 'recentGroup': return 'recentGroup'
     case 'recent': return `recent\u0000${row.repoRelPath}\u0000${row.packageRelPath}\u0000${row.script}`
     case 'script': return `script\u0000${row.repoRelPath}\u0000${row.packageRelPath}\u0000${row.script}`
@@ -135,6 +140,9 @@ export function formatAgo(at: number, now: number): Ago {
   return { unit: 'day', value: Math.floor(hours / 24) }
 }
 
+/** The toolbar controls, in visual order. */
+export const CONTROLS: readonly ControlId[] = ['workspace', 'repo', 'search']
+
 /** What the chain is built from. */
 export interface ChainInput {
   /** The scripts of the selected target, already filtered by the search box. */
@@ -149,7 +157,9 @@ export interface ChainInput {
 
 /** Build the ordered row chain for the current state. */
 export function buildRowChain(input: ChainInput): Row[] {
-  const rows: Row[] = []
+  // The toolbar controls lead the chain so the arrows reach them too, instead of
+  // making the user press a shortcut or Tab to get there.
+  const rows: Row[] = CONTROLS.map(control => ({ kind: 'control', control }))
   if (input.recents.length > 0) {
     rows.push({ kind: 'recentGroup' })
     if (!input.recentsCollapsed) {
@@ -175,6 +185,18 @@ export function buildRowChain(input: ChainInput): Row[] {
     }
   }
   return rows
+}
+
+/**
+ * Move sideways inside the toolbar strip.
+ * @param control - the control in focus.
+ * @param delta - `1` right, `-1` left.
+ * @returns the neighbour, or `null` at either end.
+ */
+export function stepControl(control: ControlId, delta: number): ControlId | null {
+  const index = CONTROLS.indexOf(control)
+  if (index === -1) return null
+  return CONTROLS[index + delta] ?? null
 }
 
 /** Index of one row key, or `-1`. */

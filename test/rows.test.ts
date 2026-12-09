@@ -4,7 +4,7 @@ import { describe, test } from 'node:test'
 import type { PackageEntry, RepoEntry } from '../src/protocol.ts'
 import {
   buildRowChain, filterRecents, filterScripts, firstRow, formatAgo, hasRow, indexOfRow,
-  lastRow, packageOf, resolveRecents, resolveTarget, rowKey, stepRow, targetLabel,
+  lastRow, packageOf, resolveRecents, resolveTarget, rowKey, stepControl, stepRow, targetLabel,
   targetsOf, type ResolvedRecent, type ScriptPair, type Target,
 } from '../src/client/rows.ts'
 
@@ -48,6 +48,13 @@ function recentOf(repoRelPath: string, packageRelPath: string, script: string, a
 function keys(chain: ReturnType<typeof buildRowChain>): string[] {
   return chain.map(rowKey)
 }
+
+/** The toolbar rows that now lead every chain. */
+const CONTROLS = [
+  'control\u0000workspace',
+  'control\u0000repo',
+  'control\u0000search',
+]
 
 describe('targets', () => {
   test('every package of every repository becomes one target, root package first', () => {
@@ -112,6 +119,7 @@ describe('buildRowChain', () => {
   test('an open Recent group leads the chain, then the target scripts', () => {
     const chain = buildRowChain({ scripts, recents, recentsCollapsed: false, target })
     assert.deepEqual(keys(chain), [
+      ...CONTROLS,
       'recentGroup',
       'recent\u0000platform\u0000apps/web\u0000dev',
       'recent\u0000plain\u0000\u0000lint',
@@ -123,6 +131,7 @@ describe('buildRowChain', () => {
   test('a collapsed Recent group keeps its header and drops its rows', () => {
     const chain = buildRowChain({ scripts, recents, recentsCollapsed: true, target })
     assert.deepEqual(keys(chain), [
+      ...CONTROLS,
       'recentGroup',
       'script\u0000platform\u0000apps/web\u0000dev',
       'script\u0000platform\u0000apps/web\u0000test',
@@ -132,6 +141,7 @@ describe('buildRowChain', () => {
   test('without recent commands there is no group header', () => {
     const chain = buildRowChain({ scripts, recents: [], recentsCollapsed: false, target })
     assert.deepEqual(keys(chain), [
+      ...CONTROLS,
       'script\u0000platform\u0000apps/web\u0000dev',
       'script\u0000platform\u0000apps/web\u0000test',
     ])
@@ -154,6 +164,7 @@ describe('buildRowChain', () => {
   test('a null target yields only the recent rows', () => {
     const chain = buildRowChain({ scripts: [], recents, recentsCollapsed: false, target: null })
     assert.deepEqual(keys(chain), [
+      ...CONTROLS,
       'recentGroup',
       'recent\u0000platform\u0000apps/web\u0000dev',
       'recent\u0000plain\u0000\u0000lint',
@@ -168,6 +179,13 @@ describe('movement', () => {
     recents: [recentOf('plain', '', 'lint', 1)],
     recentsCollapsed: false,
     target,
+  })
+
+  test('the toolbar controls lead the chain and step into the list', () => {
+    assert.equal(rowKey(stepRow(chain, 'control\u0000workspace', 1) as never), 'control\u0000repo')
+    assert.equal(rowKey(stepRow(chain, 'control\u0000repo', 1) as never), 'control\u0000search')
+    assert.equal(rowKey(stepRow(chain, 'control\u0000search', 1) as never), 'recentGroup')
+    assert.equal(rowKey(stepRow(chain, 'recentGroup', -1) as never), 'control\u0000search')
   })
 
   test('steps forward and backward across the group boundary', () => {
@@ -188,10 +206,23 @@ describe('movement', () => {
     assert.equal(stepRow(chain, 'script\u0000ghost\u0000\u0000x', 1), null)
   })
 
-  test('an empty chain has no rows', () => {
+  test('an empty list still carries the toolbar rows', () => {
     const empty = buildRowChain({ scripts: [], recents: [], recentsCollapsed: false, target: null })
-    assert.equal(firstRow(empty), null)
-    assert.equal(lastRow(empty), null)
+    assert.deepEqual(keys(empty), CONTROLS)
+    assert.equal(rowKey(firstRow(empty) as never), 'control\u0000workspace')
+    assert.equal(rowKey(lastRow(empty) as never), 'control\u0000search')
+    // Nothing below the toolbar to step into.
+    assert.equal(stepRow(empty, 'control\u0000search', 1), null)
+  })
+})
+
+describe('stepControl', () => {
+  test('moves sideways through the toolbar and stops at both ends', () => {
+    assert.equal(stepControl('workspace', 1), 'repo')
+    assert.equal(stepControl('repo', 1), 'search')
+    assert.equal(stepControl('search', 1), null)
+    assert.equal(stepControl('search', -1), 'repo')
+    assert.equal(stepControl('workspace', -1), null)
   })
 })
 
