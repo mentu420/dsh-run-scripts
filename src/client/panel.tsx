@@ -11,8 +11,9 @@ import * as React from 'react'
 import type { PackageEntry, RepoEntry, ScanResult, ScriptEntry } from '../protocol.ts'
 import {
   buildRowChain, filterRecents, filterScripts, firstRow, formatAgo, hasRow, lastRow,
-  packageOf, resolveRecents, resolveTarget, rowKey, stepRow, targetLabel, targetsOf,
-  type Ago, type ResolvedRecent, type Row, type ScriptPair, type Target,
+  packageOf, resolveRecents, resolveTarget, rowKey, stepControl, stepRow, targetLabel,
+  targetsOf, type Ago, type ControlId, type ResolvedRecent, type Row, type ScriptPair,
+  type Target,
 } from './rows.ts'
 import {
   lastWorkspace, recentCollapsed, recentRuns, removeRecentRun, selectedTarget,
@@ -195,8 +196,14 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
   }, [chain, focused])
 
   // Honour a focus request from one of the shortcuts.
+  //
+  // This must run once per request. Depending on `chain` re-ran it on every
+  // keystroke (typing changes the filtered rows), and because `focusRequest`
+  // keeps its last value the effect then pulled focus back into the list.
+  const handledFocusRequest = React.useRef(0)
   React.useEffect(() => {
-    if (state.focusRequest === 0) return
+    if (state.focusRequest === 0 || state.focusRequest === handledFocusRequest.current) return
+    handledFocusRequest.current = state.focusRequest
     const target = state.focusTarget
     if (target === 'search') {
       searchRef.current?.focus()
@@ -227,6 +234,17 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
     const timer = window.setTimeout(() => { store.clearNotice(at) }, 4000)
     return () => { window.clearTimeout(timer) }
   }, [transientNotice, state.notice])
+
+  /**
+   * Move focus to one toolbar control.
+   * @param control - which control becomes the tabbable row.
+   */
+  const focusControl = (control: ControlId): void => {
+    moveFocus(rowKey({ kind: 'control', control }))
+    if (control === 'search') searchRef.current?.focus()
+    else if (control === 'workspace') workspaceRef.current?.focus()
+    else repoRef.current?.focus()
+  }
 
   /**
    * Open one picker under its trigger.
@@ -315,8 +333,14 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
         return
       }
       case 'ArrowRight': {
+        event.preventDefault()
+        // The toolbar strip is horizontal: sideways moves stay inside it.
+        if (row.kind === 'control') {
+          const next = stepControl(row.control, 1)
+          if (next !== null) focusControl(next)
+          return
+        }
         if (row.kind === 'recentGroup' && collapsed) {
-          event.preventDefault()
           toggleCollapsed(false)
           return
         }
@@ -325,6 +349,11 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
       }
       case 'ArrowLeft': {
         event.preventDefault()
+        if (row.kind === 'control') {
+          const next = stepControl(row.control, -1)
+          if (next !== null) focusControl(next)
+          return
+        }
         if (row.kind === 'recentGroup') {
           toggleCollapsed(true)
           return
@@ -335,6 +364,15 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
       case 'Enter':
       case ' ': {
         event.preventDefault()
+        if (row.kind === 'control') {
+          if (row.control === 'search') {
+            searchRef.current?.focus()
+            searchRef.current?.select()
+            return
+          }
+          openPicker(row.control)
+          return
+        }
         if (row.kind === 'recentGroup') {
           toggleCollapsed()
           return
@@ -394,7 +432,11 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
       'aria-haspopup': 'listbox',
       'aria-expanded': picker === 'workspace',
       title: capHint(t('workspace.label'), capOf('workspace')),
+      'data-row-key': rowKey({ kind: 'control', control: 'workspace' }),
+      tabIndex: tabbable === rowKey({ kind: 'control', control: 'workspace' }) ? 0 : -1,
       onClick: () => openPicker('workspace'),
+      onKeyDown: (event: React.KeyboardEvent<HTMLElement>) =>
+        onRowKeyDown(event, { kind: 'control', control: 'workspace' }),
     },
     React.createElement(FolderGlyph),
     React.createElement('span', { className: 'drs-select-text' },
@@ -408,7 +450,11 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
       'aria-expanded': picker === 'repo',
       disabled: pickerOptions.length === 0,
       title: capHint(t('picker.repo'), capOf('repo')),
+      'data-row-key': rowKey({ kind: 'control', control: 'repo' }),
+      tabIndex: tabbable === rowKey({ kind: 'control', control: 'repo' }) ? 0 : -1,
       onClick: () => openPicker('repo'),
+      onKeyDown: (event: React.KeyboardEvent<HTMLElement>) =>
+        onRowKeyDown(event, { kind: 'control', control: 'repo' }),
     },
     React.createElement(FolderGlyph),
     React.createElement('span', { className: 'drs-select-text' },
@@ -422,18 +468,21 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
       placeholder: t('search.scripts'),
       'aria-label': t('search.scripts'),
       title: capHint(t('search.scripts'), capOf('search')),
+      'data-row-key': rowKey({ kind: 'control', control: 'search' }),
+      tabIndex: tabbable === rowKey({ kind: 'control', control: 'search' }) ? 0 : -1,
       onChange: (event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value),
-      onFocus: () => setFocused(null),
       onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => {
-        if (event.key === 'Escape') {
-          event.preventDefault()
-          setQuery('')
+        // Typing belongs to the input; only the navigation keys bubble to the
+        // row model, so the arrows can leave the box for the list.
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp'
+          || event.key === 'Home' || event.key === 'End') {
+          onRowKeyDown(event, { kind: 'control', control: 'search' })
           return
         }
-        if (event.key === 'ArrowDown') {
+        if (event.key === 'Escape') {
           event.preventDefault()
-          const first = firstRow(chain)
-          if (first !== null) moveFocus(rowKey(first))
+          if (query !== '') setQuery('')
+          else searchRef.current?.blur()
         }
       },
     }),
@@ -721,6 +770,9 @@ function renderRow(input: RowRenderInput): React.ReactNode {
     }, React.createElement(TrashGlyph)),
     )
   }
+
+  // Control rows are drawn by the toolbar, not by this list renderer.
+  if (row.kind === 'control') return null
 
   const pair = input.scripts.find(candidate => candidate.script.name === row.script)
   if (pair === undefined) return null
