@@ -160,8 +160,9 @@ export const STYLES = `
   border-radius: 10px;
 }
 .drs-failure-head { display: flex; align-items: center; gap: 8px; }
+.drs-failure-text { display: flex; flex: 1; align-items: baseline; gap: 8px; min-width: 0; }
+.drs-failure-actions { display: flex; flex: none; align-items: center; gap: 8px; }
 .drs-failure-title {
-  flex: 1;
   min-width: 0;
   color: var(--dsw-alias-state-error-primary);
   font-size: 13px;
@@ -171,6 +172,8 @@ export const STYLES = `
   white-space: nowrap;
 }
 .drs-failure-exit { flex: none; color: var(--dsw-alias-label-tertiary); font-size: 12px; }
+/* The banner is a line of text, so its action keeps the compact height. */
+.drs-failure .drs-btn { height: 26px; padding: 0 8px; font-size: 12px; }
 .drs-failure-line {
   margin: 6px 0 0;
   max-height: 96px;
@@ -655,6 +658,74 @@ export const STYLES = `
   flex: 1;
   min-height: 0;
   overflow: hidden;
+}
+/* The run log: the same frame, sized for reading a tail rather than a form. */
+.drs-log-dialog {
+  width: min(720px, 100%);
+}
+.drs-log-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.drs-log-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+.drs-status-chip {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.drs-status-chip[data-status='running'] { color: var(--dsw-alias-state-business-primary); }
+.drs-status-chip[data-status='failed'] { color: var(--dsw-alias-state-error-primary); }
+.drs-log-note-error { color: var(--dsw-alias-state-error-primary); }
+.drs-log-note,
+.drs-log-command {
+  flex: none;
+  margin: 0;
+  padding: 8px 20px 0;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+}
+.drs-log-command {
+  padding-top: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.drs-log-body {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 10px 20px 16px;
+  overflow: auto;
+  color: var(--dsw-alias-label-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.drs-log-body:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: -2px;
+}
+.drs-log-line { display: block; }
+.drs-log-line[data-stream='stderr'] { color: var(--dsw-alias-state-error-primary); }
+.drs-log-empty {
+  margin: 0;
+  padding: 24px 20px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 13px;
 }
 /* The modal owns the frame, so the panel drops its page chrome inside it. */
 .drs-page-dialog {

@@ -255,6 +255,30 @@ export function registerRoutes(deps: RouteDeps): () => Promise<void> {
     return ok({ closed: true as const })
   }
 
+  /** Answer the retained output tail of one run. */
+  const readLog = async (request: Request): Promise<Response> => {
+    const body = await readJsonBody(request)
+    if (body === undefined) return fail(400, 'bad-request', 'expected a JSON body')
+    if (typeof body.id !== 'string' || body.id === '') return fail(400, 'bad-request', 'body.id is required')
+    const log = deps.runs.log(body.id)
+    if (log === undefined) return fail(404, 'run-not-found', 'that run is no longer tracked')
+    return ok(log)
+  }
+
+  /**
+   * Stop every executing run; terminal runs keep their output.
+   *
+   * The body is required even though nothing in it is read: a JSON content type
+   * is what makes a cross-site request preflight, and this route is the widest
+   * write this plugin exposes.
+   */
+  const closeAll = async (request: Request): Promise<Response> => {
+    const body = await readJsonBody(request)
+    if (body === undefined) return fail(400, 'bad-request', 'expected a JSON body')
+    const stopped = deps.runs.closeAll()
+    return ok({ stopped })
+  }
+
   /** Report the live configuration and whether it can be written. */
   const readConfig = async (): Promise<Response> => {
     const values: Record<string, JsonConfigValue> = {}
@@ -290,6 +314,8 @@ export function registerRoutes(deps: RouteDeps): () => Promise<void> {
     deps.fetch.register({ path: `${ROUTE_PREFIX}/runs/start`, methods: ['POST'], ...options, fetch: start }),
     deps.fetch.register({ path: `${ROUTE_PREFIX}/runs/stop`, methods: ['POST'], ...options, fetch: stop }),
     deps.fetch.register({ path: `${ROUTE_PREFIX}/runs/close`, methods: ['POST'], ...options, fetch: close }),
+    deps.fetch.register({ path: `${ROUTE_PREFIX}/runs/close-all`, methods: ['POST'], ...options, fetch: closeAll }),
+    deps.fetch.register({ path: `${ROUTE_PREFIX}/runs/log`, methods: ['POST'], ...options, fetch: readLog }),
     deps.fetch.register({ path: `${ROUTE_PREFIX}/config`, methods: ['GET'], ...options, fetch: readConfig }),
     deps.fetch.register({ path: `${ROUTE_PREFIX}/config/save`, methods: ['POST'], ...options, fetch: writeConfig }),
   ]

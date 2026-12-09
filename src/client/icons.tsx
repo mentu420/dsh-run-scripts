@@ -99,3 +99,19 @@ export function ClockGlyph(): React.ReactElement {
 export function ChevronDown(): React.ReactElement {
   return glyph(12, React.createElement('path', { d: 'M3.5 6 8 10.5 12.5 6' }))
 }
+
+/** Terminal glyph: read one run's output. */
+export function LogGlyph(): React.ReactElement {
+  return glyph(12, [
+    React.createElement('path', { key: 'chevron', d: 'M4 5.2 6.4 7.4 4 9.6' }),
+    React.createElement('path', { key: 'line', d: 'M7.6 9.8h4.4' }),
+  ])
+}
+
+/** Copy glyph: put the output on the clipboard. */
+export function CopyGlyph(): React.ReactElement {
+  return glyph(12, [
+    React.createElement('path', { key: 'front', d: 'M5.6 2.6h6.2v8.2H5.6z' }),
+    React.createElement('path', { key: 'back', d: 'M3.4 5.2v8.2h6.2' }),
+  ])
+}

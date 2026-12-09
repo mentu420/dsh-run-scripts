@@ -86,8 +86,33 @@ export interface RunSummary {
   readonly previewUrl: string | null
   /** Most recent non-empty output line, used for the card's failure notice. */
   readonly lastLine: string | null
+  /** Lines this run has printed so far; `0` means the log view has nothing to show. */
+  readonly outputLines: number
   readonly startedAt: number
   readonly endedAt: number | null
+}
+
+/** One retained output line, tagged with the stream that produced it. */
+export interface RunLogLine {
+  readonly text: string
+  readonly stream: 'stdout' | 'stderr'
+}
+
+/** The output tail of one run, plus the identity the log view renders around it. */
+export interface RunLog {
+  readonly id: string
+  readonly command: string
+  readonly repoName: string
+  readonly repoRelPath: string
+  readonly packageRelPath: string
+  readonly script: string
+  readonly status: RunStatus
+  readonly exitCode: number | null
+  readonly lines: readonly RunLogLine[]
+  /** True when older lines were dropped, so the view can say the tail is partial. */
+  readonly truncated: boolean
+  /** Lines ever printed, which can exceed `lines.length`. */
+  readonly total: number
 }
 
 /** One workspace the browser half may scan and run in. */

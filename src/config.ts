@@ -38,6 +38,10 @@ export interface RunScriptsConfig {
   scanCacheSeconds: number
   /** How long a finished run is kept, in seconds. */
   retainFinishedSeconds: number
+  /** How long a failed run is kept, in seconds; its output stays readable that long. */
+  retainFailedSeconds: number
+  /** Most output lines retained per run, for the log view. */
+  logLines: number
   /** Chord that opens the panel from anywhere. */
   shortcutPanel: string
   /** Chord that focuses the workspace picker while the panel is open. */
@@ -71,6 +75,10 @@ export const Config: Schema<RunScriptsConfig> = Schema.object({
     .description('How long one workspace scan result is reused.'),
   retainFinishedSeconds: Schema.natural().min(0).max(3600).default(60)
     .description('How long a finished run stays visible to the browser half.'),
+  retainFailedSeconds: Schema.natural().min(1).max(86400).default(900)
+    .description('How long a failed run and its output stay readable.'),
+  logLines: Schema.natural().min(1).max(2000).default(400)
+    .description('Most output lines kept per run for the log view.'),
   shortcutPanel: Schema.string().default(DEFAULT_SHORTCUTS.panel)
     .description('Chord that opens the panel from anywhere, e.g. primary+shift+KeyR.'),
   shortcutWorkspace: Schema.string().default(DEFAULT_SHORTCUTS.workspace)
@@ -100,6 +108,8 @@ export const CONFIG_FIELDS: Readonly<Record<keyof RunScriptsConfig, FieldSpec>> 
   scanTimeoutMs: { kind: 'int', min: 1000, max: 120000 },
   scanCacheSeconds: { kind: 'int', min: 0, max: 600 },
   retainFinishedSeconds: { kind: 'int', min: 0, max: 3600 },
+  retainFailedSeconds: { kind: 'int', min: 1, max: 86400 },
+  logLines: { kind: 'int', min: 1, max: 2000 },
   shortcutPanel: { kind: 'chord' },
   shortcutWorkspace: { kind: 'chord' },
   shortcutRepo: { kind: 'chord' },

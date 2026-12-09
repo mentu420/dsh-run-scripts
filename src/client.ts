@@ -18,6 +18,7 @@ import { EN, NS, ZH } from './client/locale.ts'
 import { RunScriptsPanel } from './client/panel.tsx'
 import { registerCommands } from './client/shortcut.ts'
 import { RunScriptsDialog } from './client/dialog.tsx'
+import { RunScriptsLogOverlay } from './client/log.tsx'
 import { store } from './client/store.ts'
 import { installStyles } from './client/styles.ts'
 import type {
@@ -95,6 +96,13 @@ export function apply(ctx: Context): void {
     order: 20,
     locale: NS,
   }, RunScriptsDialog))
+
+  slots.inject('shell.overlay', () => slots.register({
+    name: 'shell.overlay',
+    id: 'run-scripts-log',
+    order: 30,
+    locale: NS,
+  }, RunScriptsLogOverlay))
 
   ctx.inject(['shortcuts', 'layout'], (scope) => {
     const shortcuts = scope.get('shortcuts') as ShortcutsServiceLike | undefined

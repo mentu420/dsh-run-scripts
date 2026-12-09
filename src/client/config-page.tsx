@@ -38,6 +38,8 @@ const FIELDS: readonly FieldSpec[] = [
   { key: 'maxRepos', label: 'config.maxRepos', kind: 'int', min: 1, max: 500 },
   { key: 'maxConcurrentRuns', label: 'config.maxConcurrentRuns', kind: 'int', min: 1, max: 16 },
   { key: 'retainFinishedSeconds', label: 'config.retainFinishedSeconds', kind: 'int', min: 0, max: 3600 },
+  { key: 'retainFailedSeconds', label: 'config.retainFailedSeconds', kind: 'int', min: 1, max: 86400 },
+  { key: 'logLines', label: 'config.logLines', kind: 'int', min: 1, max: 2000 },
   { key: 'packageManager', label: 'config.packageManager', kind: 'enum', values: ['auto', 'npm', 'pnpm', 'yarn', 'bun'] },
   { key: 'includeNonGitFolders', label: 'config.includeNonGitFolders', kind: 'bool' },
   { key: 'shortcutPanel', label: 'config.shortcutPanel', kind: 'chord' },

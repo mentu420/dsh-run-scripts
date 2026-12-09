@@ -567,26 +567,37 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
       t('error.shortcut', { message: state.shortcutError }))
 
   const failure = state.lastFailure
+  // `role="alert"` announces its subtree, so it holds the text only: the actions
+  // sit beside it, or a reader would hear the button labels as part of the news.
   const failureBlock = failure === null
     ? null
-    : React.createElement('div', { className: 'drs-failure', role: 'alert' },
+    : React.createElement('div', { className: 'drs-failure' },
       React.createElement('div', { className: 'drs-failure-head' },
-        React.createElement('span', { className: 'drs-failure-title' }, t('failure.title', {
-          repo: failure.packageRelPath === ''
-            ? failure.repoName
-            : `${failure.repoName} › ${failure.packageRelPath}`,
-          script: failure.script,
-        })),
-        failure.exitCode === null
-          ? null
-          : React.createElement('span', { className: 'drs-failure-exit' }, t('failure.exit', { code: failure.exitCode })),
-        React.createElement('button', {
-          type: 'button',
-          className: 'drs-icon-btn',
-          title: t('failure.dismiss'),
-          'aria-label': t('failure.dismiss'),
-          onClick: () => store.dismissFailure(),
-        }, React.createElement('span', { 'aria-hidden': true }, '×')),
+        React.createElement('div', { className: 'drs-failure-text', role: 'alert' },
+          React.createElement('span', { className: 'drs-failure-title' }, t('failure.title', {
+            repo: failure.packageRelPath === ''
+              ? failure.repoName
+              : `${failure.repoName} › ${failure.packageRelPath}`,
+            script: failure.script,
+          })),
+          failure.exitCode === null
+            ? null
+            : React.createElement('span', { className: 'drs-failure-exit' }, t('failure.exit', { code: failure.exitCode })),
+        ),
+        React.createElement('div', { className: 'drs-failure-actions' },
+          React.createElement('button', {
+            type: 'button',
+            className: 'drs-btn',
+            onClick: () => store.openLog(failure.runId),
+          }, t('failure.viewOutput')),
+          React.createElement('button', {
+            type: 'button',
+            className: 'drs-icon-btn',
+            title: t('failure.dismiss'),
+            'aria-label': t('failure.dismiss'),
+            onClick: () => store.dismissFailure(),
+          }, React.createElement('span', { 'aria-hidden': true }, '×')),
+        ),
       ),
       failure.lastLine === null
         ? null
