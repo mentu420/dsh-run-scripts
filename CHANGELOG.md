@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **The arrows no longer mean two different things.** `←`/`→` move along the rows
+  like `↑`/`↓`, and the Recent group is collapsed or expanded with `Enter`, so the
+  sideways and vertical arrows now do the same thing wherever the focus is.
+- **Choosing from a picker keeps the keyboard usable.** The dropdown took the
+  focus with it when it closed, leaving the document focused and every arrow key
+  dead; focus now returns to the button that opened it. A held `Enter` no longer
+  reopens the dropdown it just closed: the repeat guard now also suppresses the
+  button's native activation.
 - **A failed script's output is readable.** Every run now keeps a bounded output
   tail (last 400 lines, 256 KiB) that a new log view renders with stderr toned
   apart, the exit code, the status and the command. Open it from the panel's
@@ -55,7 +63,7 @@
 - Typing in the search box no longer loses focus: the roving-focus effect now
   runs only for an explicit keyboard move, not on every data change.
 - The run card is pinned to the conversation's top-right corner and follows the right column; it no longer covers the composer's send button. Minimising leaves only an icon and the running count.
-- The keyboard model is arrow-only: `↑`/`↓` walk the rows, `←`/`→` collapse and expand, `Enter` runs or toggles, `Esc` closes the repository. Tab only enters and leaves the tree.
+- The keyboard model is arrow-only: all four arrows walk the rows, `Enter` runs or collapses the Recent group, `Esc` clears the search. Tab only enters and leaves the list once.
 - Package groups inside a multi-app repository are collapsible.
 - Repository rows use a trash control that is out of the tab order; the eye button beside the workspace picker opens a checklist of every repository, so a removed one is always recoverable.
 - Recent commands can be deleted individually.

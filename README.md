@@ -28,7 +28,7 @@ A workspace usually holds a dozen repositories, and some of them are monorepos: 
 
 - **A failure stays readable.** When a script fails the panel keeps a banner for it, and **View output** opens that run's output tail: stderr toned apart, with the exit code, the status and the command that ran. A running script can be watched the same way. Failures are kept for 15 minutes by default, across a page reload.
 
-- **Keyboard first.** `↑`/`↓` move along the rows, `←`/`→` move inside the toolbar or collapse and expand the Recent group, `Enter` runs, `Esc` clears the search — and holding an arrow key keeps moving. Four shortcuts open the dialog and jump to each control, all rebindable in the plugin configuration.
+- **Keyboard first.** All four arrows walk the rows (`←`/`→` keep editing text while the search box has focus), `Enter` runs the focused command or collapses the Recent group, `Esc` clears the search — and holding an arrow key keeps moving. Four shortcuts open the dialog and jump to each control, all rebindable in the plugin configuration.
 - **Same view, two surfaces.** The sidebar entry opens Run scripts as a page; `Cmd/Ctrl+Shift+R` opens the same view as a dialog over whatever you were doing. Both show the same package and the same search, and the last workspace reopens on the next start.
 
 ## 📦 Install
@@ -80,9 +80,8 @@ To switch packages, go back to step 2. The search box narrows the Recent group a
 | `Cmd/Ctrl+Shift+E` | Focus the workspace picker |
 | `Cmd/Ctrl+Shift+K` | Focus the repository picker |
 | `Cmd/Ctrl+Shift+S` | Focus the script search |
-| `↑` / `↓` | Move along the rows (toolbar controls → Recent group → recent commands → scripts) |
-| `←` / `→` | Move inside the toolbar; on the Recent group, collapse or expand it |
-| `Enter` / `Space` | Run the focused command, or toggle the Recent group |
+| `↑` / `↓` / `←` / `→` | Move along the rows (toolbar controls → Recent group → recent commands → scripts); inside the search box `←`/`→` move the caret |
+| `Enter` / `Space` | Run the focused command, or collapse and expand the Recent group |
 | `Esc` | Clear the search, then return to the search box |
 | `Home` / `End` | First or last row |
 

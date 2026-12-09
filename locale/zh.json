@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "运行脚本",
-    "description": "在侧栏增加「运行脚本」入口：列出当前工作区里的每个 Git 仓库，每个 package.json 脚本都有独立的运行按钮，并用一张浮动卡片跟踪正在运行的脚本。仓库只在本机扫描；隐藏仓库只影响面板显示。脚本用你的包管理器（npm、pnpm、yarn 或 bun）在 package.json 所在目录执行，不打开终端、不接 stdin，因此交互式脚本不受支持。可从侧栏或 Cmd/Ctrl+Shift+E 打开面板，脚本停止前会一直留在卡片里。",
+    "description": "在侧栏增加「运行脚本」入口：选中一个包就能运行它任意一个 package.json 脚本，另有跨项目的「最近运行」分组，并用一张浮动卡片跟踪正在运行的脚本。仓库只在本机扫描，不会离开本机。脚本用你的包管理器（npm、pnpm、yarn 或 bun）在 package.json 所在目录执行，不打开终端、不接 stdin，因此交互式脚本不受支持。可从侧栏或 Cmd/Ctrl+Shift+R 打开面板，脚本失败后仍可查看输出，脚本停止前会一直留在卡片里。",
     "detail": "docs/DETAIL.zh.md"
   }
 }
