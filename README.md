@@ -10,39 +10,89 @@ English · [中文](README.zh.md)
 
 </div>
 
-Run the `package.json` scripts of every Git repository in your [DSH] workspace — from one dialog, without a terminal.
+Run the `package.json` scripts of every Git repository in your [DeepSeek (DSH)](https://github.com/deepseek-ai/deepseek-harness) workspace: a picker narrows to one package, the panel shows only that package's scripts, and every run is tracked in a single card — without opening a terminal.
 
-A workspace usually holds a dozen repositories, and some of them are monorepos: one repository can carry several apps and shared packages, each with its own `package.json`. Running `dev` for one of them means remembering which directory it lives in, which package manager it uses, and typing the `cd` before the command. This plugin removes that: **scan the workspace → group by repository → one run control per script → every running script tracked in a single card.**
+A workspace usually holds a dozen repositories, and some of them are monorepos: one repository can carry several apps and shared packages, each with its own `package.json`. Running `dev` for one of them means remembering which directory it lives in, which package manager it uses, and typing the `cd` before the command. This plugin removes that: **scan the workspace → pick a package → one run control per script → every running script tracked in one card.**
 
-- **Grouped by repository, then by package.** A monorepo is one entry whose sub-apps appear as collapsible package groups. A script runs in the directory that owns its `package.json`, so `apps/web`'s `dev` never runs at the repository root.
-- **A run control per script.** Clicking a script's name never starts anything; only the round button beside it does.
-- **One card for everything running.** Repository, script, the preview address detected in the output, plus restart and close. A script leaves the card the moment it stops.
+![The Run scripts panel: workspace and repository pickers, the script search, the Recent group, the selected package's scripts, and the run card tracking a running script at the top right](docs/screenshots/panel.png)
+
+## ✨ Features
+
+- **Pick the package first, then the script.** The repository picker lists every package of every repository — each sub-app of a monorepo gets its own row — and the panel then shows only that package's scripts. A script runs in the directory that owns its `package.json`, so `apps/web`'s `dev` never runs at the repository root.
+- **Recent commands come first.** A collapsible Recent group lists the commands run in this workspace across projects, newest first, with a relative time and the repository name; the selected package's scripts follow underneath.
+- **One search narrows both.** A single search box filters the Recent group and the script list at once, and typing expands the Recent group.
+- **One run control per script.** Clicking a script's name never starts anything; only the round button beside it does. A script that is already running turns that button into a running dot and disables it, so it cannot be started twice.
+- **One card tracks every run.** Repository, script, the preview address detected in the output, plus restart and close. A script leaves the card the moment it stops.
+
+  ![The run card: repository, script, detected preview address, restart and close](docs/screenshots/card.png)
+
+- **Keyboard first.** `↑`/`↓` move along the rows, `←`/`→` move inside the toolbar or collapse and expand the Recent group, `Enter` runs, `Esc` clears the search — and holding an arrow key keeps moving. Four shortcuts open the dialog and jump to each control, all rebindable in the plugin configuration.
 - **Same view, two surfaces.** The sidebar entry opens Run scripts as a page; `Cmd/Ctrl+Shift+R` opens the same view as a dialog over whatever you were doing. Both show the same package and the same search, and the last workspace reopens on the next start.
-- **Keyboard first.** `↑`/`↓` move along the rows, `←`/`→` collapse and expand, `Enter` runs, `Esc` closes the dialog. `Cmd/Ctrl+Shift+R` opens it from anywhere, including the composer.
 
-## Showcase
+## 📦 Install
 
-> The Run scripts view — shown here as the dialog, and also available as a page from the sidebar: the workspace and repository pickers with the script search on one row, the Recent group, and the selected package's scripts.
->
-> ![The Run scripts panel: pickers and search on one row, Recent group, script list](docs/screenshots/panel.png)
-
-> The run card, pinned to the conversation's top-right corner: one row per running script with its detected preview address, restart and close.
->
-> ![The run card: repository, script, preview, restart and close](docs/screenshots/card.png)
-
-## Install
+If `dsh` is already on your `PATH`:
 
 ```sh
 dsh plugin --profile <name> add dsh-run-scripts
+```
+
+If you start the harness through npx:
+
+```sh
+npx @deepseek-ai/dsh plugin --profile <name> add dsh-run-scripts
+```
+
+Or by hand: add this package to the profile's `package.json` dependencies and mount it in that profile's `cordis.patch.yml`:
+
+```yaml
+- insert:
+    - id: run-scripts
+      name: dsh-run-scripts
 ```
 
 This package declares `dsh.bundle`, so the profile picks it up as a layer and mounts it. **Reload the window** afterwards (`Cmd/Ctrl+R`) — the browser half is a client bundle, and a running page does not pick it up on its own.
 
 Until the package is published to npm, install the checkout instead: **Plugins** → **Add plugin** → choose this directory. The profile links the checkout, so `npm run build` here is what the running app serves.
 
-Requires [DSH] `>=0.2.1 <0.3.0` and Node.js 24 or newer.
+### Compatibility
 
-## Configure
+- [DeepSeek (DSH)](https://github.com/deepseek-ai/deepseek-harness) `>=0.2.1 <0.3.0`
+- Node.js 24 or newer
+
+## 🚀 Usage
+
+1. Click **Run scripts** in the sidebar, or press `Cmd/Ctrl+Shift+R` to open the dialog from anywhere, including the composer.
+2. Pick a package with the repository picker — it lists every `package.json` of every repository, each sub-app of a monorepo on its own row.
+3. Find the script and click the round run button beside it. The panel reports something like "test started", and the script appears in the card at the top right.
+4. In the card, open the detected preview address, restart, or close; a stopped script leaves the card on its own.
+
+To switch packages, go back to step 2. The search box narrows the Recent group and the script list together.
+
+### Keyboard
+
+| Key | Action |
+| --- | --- |
+| `Cmd/Ctrl+Shift+R` | Open or close the Run scripts dialog from anywhere, including the composer |
+| `Cmd/Ctrl+Shift+E` | Focus the workspace picker |
+| `Cmd/Ctrl+Shift+K` | Focus the repository picker |
+| `Cmd/Ctrl+Shift+S` | Focus the script search |
+| `↑` / `↓` | Move along the rows (toolbar controls → Recent group → recent commands → scripts) |
+| `←` / `→` | Move inside the toolbar; on the Recent group, collapse or expand it |
+| `Enter` / `Space` | Run the focused command, or toggle the Recent group |
+| `Esc` | Clear the search, then return to the search box |
+| `Home` / `End` | First or last row |
+
+The first shortcut works everywhere; the three focus shortcuts act only while the
+dialog or the sidebar page is showing. The list is one flat row chain with a roving tabindex, so `Tab`
+enters and leaves it once instead of stepping through every row.
+
+Every shortcut is configurable in **Plugins** → **Run scripts** → **Configure**,
+and the panel shows the keycaps currently in effect. If a chord is refused — for
+example because another command owns it — the panel names the failure instead of
+staying silent.
+
+## ⚙️ Configure
 
 **Plugins** → **Run scripts** → **Configure** edits the everyday options in place. A save is written to this profile's plugin configuration and reloads the row, which stops any running script — the form says so before the button.
 
@@ -81,50 +131,27 @@ To set them by hand instead, patch this plugin's row in your profile's `cordis.p
     maxConcurrentRuns: 6
 ```
 
-## What it does
+## 🏗 How it works
 
-Bridges three surfaces inside [DSH]:
+Bridges three surfaces inside DSH:
 
-- A **`main` page and a frame-overlay dialog** that render the same view: the repository tree, the Recent group and the script list. The Host answers the scan over its own routes; the browser half never touches the filesystem.
+- A **`main` page and a frame-overlay dialog** that render the same view: the pickers, the search, the Recent group and the script list. The Host answers the scan over its own routes; the browser half never touches the filesystem.
 - A **run table** in the Host process that spawns `<package manager> run <script>` in the package directory, keeps the last output line and any loopback URL it printed, and stops the whole process group when asked.
 - A **floating card**, pinned to the conversation header's corner, that reads that run table.
 
 The Host owns every decision. A scan root must be a workspace the Host already knows; a launch directory must live inside it and declare the requested script; and only `<package manager> run <script>` is ever executed — the browser never sends a command string.
 
-## Keyboard
+## 📝 Notes
 
-| Key | Action |
-| --- | --- |
-| `Cmd/Ctrl+Shift+R` | Open or close the Run scripts dialog from anywhere, including the composer |
-| `Cmd/Ctrl+Shift+E` | Focus the workspace picker |
-| `Cmd/Ctrl+Shift+K` | Focus the repository picker |
-| `Cmd/Ctrl+Shift+S` | Focus the script search |
-| `↑` / `↓` | Move along the rows (Recent group → recent commands → scripts) |
-| `←` / `→` | Collapse or expand the Recent group |
-| `Enter` / `Space` | Run the focused command, or toggle the Recent group |
-| `Esc` | Clear the search, then return to the search box |
-| `Home` / `End` | First or last row |
-
-The first shortcut works everywhere; the three focus shortcuts act only while the
-dialog or the sidebar page is showing. The list is one flat row chain with a roving tabindex, so `Tab`
-enters and leaves it once instead of stepping through every row.
-
-Every shortcut is configurable in **Plugins** → **Run scripts** → **Configure**,
-and the panel shows the keycaps currently in effect. If a chord is refused — for
-example because another command owns it — the panel names the failure instead of
-staying silent.
-
-## Limits
-
-- **No interactive scripts.** The child process gets no stdin and no TTY, so prompts, `read`, and full-screen tools do not work. Long-running servers do: stop or restart them from the card.
+- **No interactive scripts.** The child process gets no stdin and no TTY, so prompts and full-screen tools do not work. Long-running servers do: stop or restart them from the card.
 - **Only `package.json` scripts.** Task runners such as `just`, `make`, or `turbo` pipelines are not enumerated.
 - **Only registered workspaces.** A scan root must be a workspace the Host already knows, and a script must live inside it.
-- **Nothing is persisted on the Host.** Runs live in memory: restarting [DSH] clears the card. Hidden repositories, recent commands and the last workspace live in the browser's `localStorage`.
+- **Nothing is persisted on the Host.** Runs live in memory: restarting DSH clears the card. Recent commands, the last workspace and the last package live in the browser's `localStorage`.
 - **Preview detection is heuristic.** Only a loopback URL printed by the process is picked up (`localhost`, `127.0.0.1`, `[::1]`, `0.0.0.0`).
 - **Linux browsers have no default shortcut.** The Web allowlist for Linux admits only a fixed set of chords, so none of the four shortcuts is bound there by default; on a Linux browser, bind them yourself in **Settings** → **Shortcuts**.
 - **The panel shows one package at a time.** That is the point of the picker, but it means a workspace-wide overview of every script is not available in one screen; switch packages with the repository picker instead.
 
-## Development
+## 🛠 Development
 
 ```sh
 npm install
@@ -136,7 +163,7 @@ npm pack --dry-run # inspect what would be published
 
 The suite covers scanning, output parsing, run supervision, the HTTP surface, the row chain, preferences, and copy/style consistency.
 
-## Publishing
+### Releasing
 
 `.github/workflows/release.yml` publishes on a `v*` tag and then syncs the repository topics, including `dsh-plugin`, so directories that discover plugins by topic can pick it up. It needs two repository secrets:
 
@@ -144,6 +171,10 @@ The suite covers scanning, output parsing, run supervision, the HTTP surface, th
 - `GH_TOKEN` — a token allowed to edit repository administration (topics): a classic PAT with `public_repo`, or a fine-grained token with `Administration: write`.
 
 No token is stored in the repository.
+
+## Contributing
+
+Open an [issue](https://github.com/mentu420/dsh-run-scripts/issues) for problems and ideas. Before sending a pull request, run `npm run verify` and include the result.
 
 ## License
 
