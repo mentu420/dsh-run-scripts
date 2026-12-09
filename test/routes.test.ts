@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { after, before, describe, test } from 'node:test'
-import type { RunSummary, ScanResult } from '../src/protocol.ts'
+import type { RunLog, RunSummary, ScanResult } from '../src/protocol.ts'
 import { registerRoutes, type ConnectionFetchLike } from '../src/routes.ts'
 import { resolveBinary, RunManager } from '../src/runs.ts'
 import { markGit, removeDirectory, tempDirectory, testConfig, waitFor, writeManifest } from './helpers.ts'
@@ -47,6 +47,17 @@ async function call(
     })
   const response = await route.fetch(request)
   return { status: response.status, body: await response.json() }
+}
+
+/** Poll one async probe until it answers, or fail at the deadline. */
+async function waitForAsync<T>(probe: () => Promise<T | undefined>, timeoutMs = 15000): Promise<T> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const value = await probe()
+    if (value !== undefined) return value
+    if (Date.now() > deadline) throw new Error('waitForAsync: deadline exceeded')
+    await new Promise<void>(resolve => { setTimeout(resolve, 50) })
+  }
 }
 
 const hasNpm = resolveBinary('npm', process.env.PATH) !== null
@@ -93,7 +104,7 @@ describe('registerRoutes', { skip: !hasNpm }, () => {
 
   test('registers every route under one prefix', () => {
     const paths = [...routes.keys()].sort()
-    assert.equal(paths.length, 7)
+    assert.equal(paths.length, 9)
     for (const route of paths) assert.match(route, /^\/api\/plugins\/dsh-run-scripts\//u)
   })
 
@@ -202,6 +213,69 @@ describe('registerRoutes', { skip: !hasNpm }, () => {
     const { status, body } = await call(routes, '/runs/stop', { id: 'run-missing' })
     assert.equal(status, 404)
     assert.equal((body as { error: { code: string } }).error.code, 'run-not-found')
+  })
+
+  test('serves the output tail of one run', async () => {
+    const started = await call(routes, '/runs/start', {
+      root,
+      packageDir: path.join(root, 'alpha'),
+      script: 'ping',
+    })
+    const run = (started.body as { value: RunSummary }).value
+
+    const tail = await waitForAsync(async () => {
+      const { body } = await call(routes, '/runs/log', { id: run.id })
+      const value = (body as { ok: true; value: RunLog }).value
+      return value.lines.length > 0 ? value : undefined
+    })
+    assert.ok(tail.lines.some(line => line.text.includes('pong')))
+    assert.equal(tail.command, 'npm run ping')
+    assert.equal(tail.truncated, false)
+
+    await call(routes, '/runs/close', { id: run.id })
+  })
+
+  test('refuses a log request without an id, and for an unknown run', async () => {
+    const missing = await call(routes, '/runs/log', {})
+    assert.equal(missing.status, 400)
+    assert.equal((missing.body as { error: { code: string } }).error.code, 'bad-request')
+
+    const stranger = await call(routes, '/runs/log', { id: 'run-missing' })
+    assert.equal(stranger.status, 404)
+    assert.equal((stranger.body as { error: { code: string } }).error.code, 'run-not-found')
+  })
+
+  test('close-all stops every executing run', async () => {
+    const started = await call(routes, '/runs/start', {
+      root,
+      packageDir: path.join(root, 'alpha'),
+      script: 'serve',
+    })
+    const run = (started.body as { value: RunSummary }).value
+    assert.equal(run.status, 'running')
+
+    const closed = await call(routes, '/runs/close-all', {})
+    assert.equal(closed.status, 200)
+    assert.equal((closed.body as { value: { stopped: number } }).value.stopped, 1)
+    assert.equal(runs.get(run.id), undefined)
+
+    const idle = await call(routes, '/runs/close-all', {})
+    assert.equal((idle.body as { value: { stopped: number } }).value.stopped, 0)
+  })
+
+  test('refuses a close-all without a JSON body', async () => {
+    const route = [...routes.values()].find(candidate => candidate.path.endsWith('/runs/close-all'))
+    assert.ok(route)
+    // The body is not read, but requiring it is what makes a cross-site caller
+    // preflight: this is the widest write the plugin exposes.
+    const response = await route.fetch(new Request('http://127.0.0.1/api/runs/close-all', {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain' },
+      body: 'stop',
+    }))
+    assert.equal(response.status, 400)
+    const body = await response.json() as { error: { code: string } }
+    assert.equal(body.error.code, 'bad-request')
   })
 })
 describe('configuration routes', { skip: !hasNpm }, () => {

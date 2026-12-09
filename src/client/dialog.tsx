@@ -14,6 +14,12 @@ import type { PanelProps, Translate } from './types.ts'
 /** How far above the run card and the pickers the modal sits. */
 const Z_INDEX = 50
 
+/** How many modals currently hold the page scroll lock. */
+let pageLocks = 0
+
+/** The overflow the first lock found; the last release puts it back. */
+let pageOverflow = ''
+
 /** Elements that can hold focus inside the modal. */
 const FOCUSABLE = [
   'a[href]',
@@ -30,22 +36,30 @@ export interface DialogProps extends PanelProps {
 }
 
 /**
- * Render the modal, or nothing while it is closed.
+ * Give one modal its shared behaviour: locked page, Escape, and a focus trap.
  *
- * The panel is unmounted while closed rather than hidden: a closed modal must
- * not keep a second copy of the store's polling and focus bookkeeping alive.
- * @param props - panel props forwarded to the shared panel.
- * @returns the modal, or `null`.
+ * The run log is a second modal in this bundle, so the behaviour lives here
+ * rather than being copied into it; both surfaces then close and trap alike.
+ * @param surfaceRef - the modal element that holds the focus trap.
+ * @param open - whether the modal is on screen.
+ * @param onClose - called for Escape and for the focus hand-back.
+ * @param isTopmost - answer whether this modal is the one Escape belongs to;
+ *   the run log can sit above the panel modal, and one Escape must close one.
  */
-export function RunScriptsDialog(props: DialogProps): React.ReactElement | null {
-  const t: Translate = props.t ?? ((key: string) => key)
-  const state = React.useSyncExternalStore(store.subscribe, store.getSnapshot)
-  const open = state.dialogOpen
-  const surfaceRef = React.useRef<HTMLDivElement | null>(null)
-  /** The element that had focus when the modal opened. */
+export function useModalShell(
+  surfaceRef: React.RefObject<HTMLElement | null>,
+  open: boolean,
+  onClose: () => void,
+  isTopmost: () => boolean = () => true,
+): void {
   const restoreRef = React.useRef<HTMLElement | null>(null)
-  /** Open state from the previous render, so the effects know the transition. */
   const wasOpen = React.useRef(false)
+  // Callers pass a fresh arrow on every render, so the effect must not depend on
+  // the identity; the ref keeps the latest one without re-subscribing.
+  const closeRef = React.useRef(onClose)
+  closeRef.current = onClose
+  const topmostRef = React.useRef(isTopmost)
+  topmostRef.current = isTopmost
 
   // Remember what had focus, and give it back when the modal closes.
   React.useEffect(() => {
@@ -55,26 +69,35 @@ export function RunScriptsDialog(props: DialogProps): React.ReactElement | null 
     if (!open && wasOpen.current) {
       const previous = restoreRef.current
       restoreRef.current = null
-      previous?.focus()
+      // A modal opened on top may have unmounted the element that had focus.
+      if (previous !== null && previous.isConnected) previous.focus()
     }
     wasOpen.current = open
   }, [open])
 
   // Lock the page behind the modal for as long as it is open.
+  //
+  // Two modals can be up at once, and they do not close in open order, so the
+  // lock is counted: only the last release restores what the first lock found.
   React.useEffect(() => {
     if (!open) return
-    const previous = document.body.style.overflow
+    if (pageLocks === 0) pageOverflow = document.body.style.overflow
+    pageLocks += 1
     document.body.style.overflow = 'hidden'
-    return () => { document.body.style.overflow = previous }
+    return () => {
+      pageLocks -= 1
+      if (pageLocks === 0) document.body.style.overflow = pageOverflow
+    }
   }, [open])
 
   // Escape closes, and Tab stays inside the modal.
   React.useEffect(() => {
     if (!open) return
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (!topmostRef.current()) return
       if (event.key === 'Escape') {
         event.preventDefault()
-        store.closeDialog()
+        closeRef.current()
         return
       }
       if (event.key !== 'Tab') return
@@ -101,7 +124,29 @@ export function RunScriptsDialog(props: DialogProps): React.ReactElement | null 
     }
     document.addEventListener('keydown', onKeyDown, true)
     return () => { document.removeEventListener('keydown', onKeyDown, true) }
-  }, [open])
+  }, [open, surfaceRef])
+}
+
+/**
+ * Render the modal, or nothing while it is closed.
+ *
+ * The panel is unmounted while closed rather than hidden: a closed modal must
+ * not keep a second copy of the store's polling and focus bookkeeping alive.
+ * @param props - panel props forwarded to the shared panel.
+ * @returns the modal, or `null`.
+ */
+export function RunScriptsDialog(props: DialogProps): React.ReactElement | null {
+  const t: Translate = props.t ?? ((key: string) => key)
+  const state = React.useSyncExternalStore(store.subscribe, store.getSnapshot)
+  const open = state.dialogOpen
+  const surfaceRef = React.useRef<HTMLDivElement | null>(null)
+  useModalShell(
+    surfaceRef,
+    open,
+    () => { store.closeDialog() },
+    // The log overlay sits above this modal; Escape belongs to it while it is up.
+    () => store.getSnapshot().logOpen === null,
+  )
 
   if (!open) return null
 
@@ -119,7 +164,8 @@ export function RunScriptsDialog(props: DialogProps): React.ReactElement | null 
     ref: surfaceRef,
     className: 'drs-dialog',
     role: 'dialog',
-    'aria-modal': true,
+    // The log overlay can sit on top of this modal; only the top one is modal.
+    'aria-modal': state.logOpen === null,
     'aria-label': t('title'),
   },
   React.createElement('div', { className: 'drs-dialog-head' },

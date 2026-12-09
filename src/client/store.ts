@@ -8,7 +8,7 @@
  * calls.
  */
 import type { RunStatus, RunSummary, ScanResult, ShortcutConfig, WorkspaceOption } from '../protocol.ts'
-import { ApiError, closeRun, fetchScan, fetchState, startRun, stopRun } from './api.ts'
+import { ApiError, closeAllRuns, closeRun, fetchScan, fetchState, startRun, stopRun } from './api.ts'
 import { cardMinimized, pushRecentRun, setCardMinimized, setLastWorkspace } from './prefs.ts'
 
 /** One transient, translatable message. */
@@ -28,6 +28,8 @@ export type Notice =
 
 /** The most recent failed run, kept until the user dismisses it. */
 export interface FailureRecord {
+  /** Identity of the failed run, so its output can be read after the fact. */
+  readonly runId: string
   readonly repoName: string
   readonly packageRelPath: string
   readonly script: string
@@ -65,6 +67,15 @@ export interface StoreState {
   readonly notice: Notice | null
   /** Last failed run, shown until dismissed so its reason is not lost. */
   readonly lastFailure: FailureRecord | null
+  /**
+   * When the user last dismissed the failure banner.
+   *
+   * A watermark rather than a single id: dismissing the newer of two failures
+   * must not resurrect the older one, and an id-only record does exactly that.
+   */
+  readonly hiddenFailureAt: number
+  /** Run whose output the log view is showing. */
+  readonly logOpen: string | null
   /** Whether the modal the shortcut opens is on screen. */
   readonly dialogOpen: boolean
   /** Bumped when a shortcut asks the panel to take focus. */
@@ -99,6 +110,35 @@ function terminalTransitions(previous: readonly RunSummary[], next: readonly Run
   return changed
 }
 
+/**
+ * The newest failed run in one table, unless the user already dismissed it.
+ *
+ * Deriving this from the table instead of from an observed transition means a
+ * page that opens *after* a script failed still shows why it failed. A dismissal
+ * covers every failure that had already ended at that moment, so dismissing the
+ * second of two failures cannot resurrect the first.
+ * @param runs - the current run table.
+ * @param hiddenAt - end time of the last dismissal, or `0`.
+ */
+export function failureOf(runs: readonly RunSummary[], hiddenAt: number): FailureRecord | null {
+  let newest: RunSummary | null = null
+  for (const run of runs) {
+    if (run.status !== 'failed') continue
+    if ((run.endedAt ?? 0) <= hiddenAt) continue
+    if (newest === null || (run.endedAt ?? 0) > (newest.endedAt ?? 0)) newest = run
+  }
+  if (newest === null) return null
+  return {
+    runId: newest.id,
+    repoName: newest.repoName,
+    packageRelPath: newest.packageRelPath,
+    script: newest.script,
+    exitCode: newest.exitCode,
+    lastLine: newest.lastLine,
+    at: newest.endedAt ?? Date.now(),
+  }
+}
+
 /** Observable store instance. */
 export class RunScriptsStore {
   private state: StoreState = {
@@ -115,6 +155,8 @@ export class RunScriptsStore {
     recentRevision: 0,
     notice: null,
     lastFailure: null,
+    hiddenFailureAt: 0,
+    logOpen: null,
     dialogOpen: false,
     focusRequest: 0,
     focusTarget: 'list',
@@ -177,6 +219,7 @@ export class RunScriptsStore {
         runs: snapshot.runs,
         version: snapshot.version,
         shortcuts: snapshot.shortcuts,
+        lastFailure: failureOf(snapshot.runs, this.state.hiddenFailureAt),
       })
     } catch (error) {
       this.patch({ bootError: error instanceof ApiError ? error.code : 'network' })
@@ -203,16 +246,7 @@ export class RunScriptsStore {
       // Drop launch targets for runs the Host has already forgotten.
       const live = new Set(snapshot.runs.map(run => run.id))
       for (const id of [...this.launches.keys()]) if (!live.has(id)) this.launches.delete(id)
-      const failure = newest?.status === 'failed'
-        ? {
-          repoName: newest.repoName,
-          packageRelPath: newest.packageRelPath,
-          script: newest.script,
-          exitCode: newest.exitCode,
-          lastLine: newest.lastLine,
-          at: Date.now(),
-        }
-        : this.state.lastFailure
+      const failure = failureOf(snapshot.runs, this.state.hiddenFailureAt)
       this.patch({
         ready: true,
         workspaces: snapshot.workspaces,
@@ -362,28 +396,43 @@ export class RunScriptsStore {
 
   /**
    * Stop one run and launch the same script again.
-   * @param run - the running script shown in the card.
+   * @param run - the script shown in the card or the log view.
+   * @returns the replacement run's id, or `null` when it could not start.
    */
-  async restart(run: RunSummary): Promise<void> {
+  async restart(run: RunSummary): Promise<string | null> {
     const target = this.launchTargetOf(run)
     if (target === null) {
       this.fail(new ApiError('bad-request', 'no workspace to relaunch that script in'))
-      return
+      return null
     }
     const key = `restart\u0000${run.id}`
-    if (!this.beginStart(key)) return
+    if (!this.beginStart(key)) return null
     try {
-      await closeRun(run.id)
-      this.launches.delete(run.id)
-      this.patch({ runs: this.state.runs.filter(item => item.id !== run.id) })
-      // Give the old process group a moment to release its port before the
-      // replacement asks for the same one.
-      await new Promise<void>(resolve => { setTimeout(resolve, RESTART_GRACE_MS) })
+      const executing = run.status === 'running'
+      if (executing) {
+        await closeRun(run.id)
+        this.launches.delete(run.id)
+        this.patch({ runs: this.state.runs.filter(item => item.id !== run.id) })
+        // Give the old process group a moment to release its port before the
+        // replacement asks for the same one.
+        await new Promise<void>(resolve => { setTimeout(resolve, RESTART_GRACE_MS) })
+      }
       const fresh = await startRun({
         root: target.root,
         packageDir: target.packageDir,
         script: run.script,
       })
+      // Only a started replacement makes the old row expendable: when the start
+      // fails, the failure — and the output it points at — must stay readable.
+      if (!executing) {
+        this.launches.delete(run.id)
+        try {
+          await closeRun(run.id)
+        } catch {
+          /* the stale row is cosmetic; the fresh run already exists */
+        }
+        this.patch({ runs: this.state.runs.filter(item => item.id !== run.id) })
+      }
       this.launches.set(fresh.id, target)
       pushRecentRun(target.root, {
         repoRelPath: fresh.repoRelPath,
@@ -395,8 +444,10 @@ export class RunScriptsStore {
         notice: { kind: 'started', script: fresh.script, at: Date.now() },
         recentRevision: this.state.recentRevision + 1,
       })
+      return fresh.id
     } catch (error) {
       this.fail(error)
+      return null
     } finally {
       this.endStart(key)
     }
@@ -425,6 +476,48 @@ export class RunScriptsStore {
     if (!this.state.minimized) return
     this.patch({ minimized: false })
     setCardMinimized(false)
+  }
+
+  /**
+   * Show one run's output.
+   * @param runId - the run whose log was asked for.
+   */
+  openLog(runId: string): void {
+    if (this.state.logOpen === runId) return
+    this.patch({ logOpen: runId })
+  }
+
+  /** Hide the log view. */
+  closeLog(): void {
+    if (this.state.logOpen === null) return
+    this.patch({ logOpen: null })
+  }
+
+  /**
+   * Stop every executing run and take the card away.
+   *
+   * Terminal runs stay in the table: a failure's output is what the panel's
+   * failure banner points at, and closing the card must not lose it.
+   */
+  async closeAll(): Promise<void> {
+    if (this.state.runs.some(run => run.status === 'running')) {
+      try {
+        await closeAllRuns()
+      } catch (error) {
+        this.fail(error)
+        return
+      }
+    }
+    const remaining = this.state.runs.filter(run => run.status !== 'running')
+    const live = new Set(remaining.map(run => run.id))
+    for (const id of [...this.launches.keys()]) if (!live.has(id)) this.launches.delete(id)
+    const open = this.state.logOpen
+    this.patch({
+      runs: remaining,
+      notice: null,
+      logOpen: open !== null && live.has(open) ? open : null,
+      lastFailure: failureOf(remaining, this.state.hiddenFailureAt),
+    })
   }
 
   /** Announce that the recent-command list changed. */
@@ -474,10 +567,11 @@ export class RunScriptsStore {
     this.patch({})
   }
 
-  /** Drop the retained failure note. */
+  /** Drop the retained failure note, and keep it from coming back on the next poll. */
   dismissFailure(): void {
-    if (this.state.lastFailure === null) return
-    this.patch({ lastFailure: null })
+    const failure = this.state.lastFailure
+    if (failure === null) return
+    this.patch({ lastFailure: null, hiddenFailureAt: failure.at })
   }
 
   /**

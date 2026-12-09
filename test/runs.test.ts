@@ -139,4 +139,150 @@ describe('RunManager', { skip: !hasNpm }, () => {
     assert.equal(manager.get(run.id), undefined)
     assert.equal(manager.close(run.id), false)
   })
+
+  test('keeps the output tail of a failing script', async () => {
+    const dir = path.join(root, 'fails')
+    await writeManifest(root, 'fails', {
+      boom: 'node -e "console.error(\'first\'); console.error(\'second\'); process.exit(3)"',
+    })
+
+    const run = manager.start(request(dir, 'boom'))
+    const finished = await waitFor(() => {
+      const current = manager.get(run.id)
+      return current !== undefined && current.status !== 'running' ? current : undefined
+    })
+    assert.equal(finished.status, 'failed')
+    assert.equal(finished.exitCode, 3)
+    const log = manager.log(run.id)
+    assert.ok(log !== undefined)
+    assert.equal(finished.outputLines, log.total)
+    assert.ok(log.total >= log.lines.length)
+    assert.deepEqual(log.lines.slice(-2).map(line => line.text), ['first', 'second'])
+    assert.deepEqual(log.lines.slice(-2).map(line => line.stream), ['stderr', 'stderr'])
+    assert.equal(log.truncated, false)
+    assert.equal(log.command, 'npm run boom')
+  })
+
+  test('closeAll stops every executing run and keeps a failure readable', async () => {
+    const failing = path.join(root, 'keep-failure')
+    await writeManifest(root, 'keep-failure', { boom: 'node -e "process.exit(1)"' })
+    const failure = manager.start(request(failing, 'boom'))
+    await waitFor(() => {
+      const current = manager.get(failure.id)
+      return current !== undefined && current.status !== 'running' ? current : undefined
+    })
+
+    const serving = path.join(root, 'close-all')
+    await writeManifest(root, 'close-all', {
+      serveA: 'node -e "setInterval(() => {}, 1000)"',
+      serveB: 'node -e "setInterval(() => {}, 1000)"',
+    })
+    const first = manager.start(request(serving, 'serveA'))
+    const second = manager.start(request(serving, 'serveB'))
+
+    assert.equal(manager.closeAll(), 2)
+    assert.equal(manager.activeCount, 0)
+    assert.equal(manager.get(first.id), undefined)
+    assert.equal(manager.get(second.id), undefined)
+    // The failure is the record of what went wrong; closing the card keeps it.
+    assert.ok(manager.get(failure.id) !== undefined)
+    assert.ok(manager.log(failure.id) !== undefined)
+  })
+
+  test('keeps stdout and stderr halves apart', async () => {
+    const dir = path.join(root, 'interleaved')
+    await writeManifest(root, 'interleaved', {
+      split: 'node -e "process.stdout.write(\'PARTIAL-OUT\'); setTimeout(() => console.error(\'ERR-LINE\'), 120)"',
+    })
+
+    const run = manager.start(request(dir, 'split'))
+    await waitFor(() => {
+      const current = manager.get(run.id)
+      return current !== undefined && current.status !== 'running' ? current : undefined
+    })
+
+    const log = manager.log(run.id)
+    assert.ok(log !== undefined)
+    const texts = log.lines.map(line => line.text)
+    // A shared partial buffer would splice these into "PARTIAL-OUTERR-LINE".
+    assert.ok(!texts.includes('PARTIAL-OUTERR-LINE'), `spliced line in ${JSON.stringify(texts)}`)
+    assert.ok(texts.includes('ERR-LINE'))
+  })
+
+  test('closeAll escalates to SIGKILL when the child ignores SIGTERM', async () => {
+    const dir = path.join(root, 'stubborn')
+    await writeManifest(root, 'stubborn', {
+      stuck: 'node -e "process.on(\'SIGTERM\', () => {}); setInterval(() => {}, 1000)"',
+    })
+
+    const kills: number[] = []
+    const originalKill = process.kill
+    // The escalation is what a forgotten run would otherwise lose.
+    process.kill = ((pid: number, signal?: NodeJS.Signals | number) => {
+      if (signal === 'SIGKILL') kills.push(pid)
+      return originalKill.call(process, pid, signal as NodeJS.Signals)
+    }) as typeof process.kill
+    try {
+      const run = manager.start(request(dir, 'stuck'))
+      assert.equal(manager.closeAll(), 1)
+      assert.equal(manager.get(run.id), undefined)
+      await waitFor(() => (kills.length > 0 ? true : undefined), 8000)
+    } finally {
+      process.kill = originalKill
+    }
+  })
+
+  test('keeps failures when the count bound evicts finished runs', async () => {
+    const bounded = new RunManager(testConfig({ maxRetainedRuns: 2 }))
+    try {
+      const failDir = path.join(root, 'evict-fail')
+      await writeManifest(root, 'evict-fail', { boom: 'node -e "process.exit(4)"' })
+      const failed = bounded.start(request(failDir, 'boom'))
+      await waitFor(() => {
+        const current = bounded.get(failed.id)
+        return current !== undefined && current.status !== 'running' ? current : undefined
+      })
+
+      // Two quick successes are enough to exceed the bound of two.
+      for (const name of ['evict-a', 'evict-b']) {
+        await writeManifest(root, name, { ping: 'node -e "console.log(1)"' })
+        const run = bounded.start(request(path.join(root, name), 'ping'))
+        await waitFor(() => {
+          const current = bounded.get(run.id)
+          return current !== undefined && current.status !== 'running' ? current : undefined
+        })
+      }
+      await new Promise<void>(resolve => { setTimeout(resolve, 80) })
+
+      // The failure is what someone comes back to read, so it is evicted last.
+      assert.ok(bounded.get(failed.id) !== undefined, 'the failure survived the count bound')
+      assert.ok(bounded.log(failed.id) !== undefined)
+    } finally {
+      bounded.dispose()
+    }
+  })
+
+  test('keeps a failure longer than a success', async () => {
+    const brief = new RunManager(testConfig({ retainFinishedSeconds: 0, retainFailedSeconds: 60 }))
+    try {
+      const okDir = path.join(root, 'retain-ok')
+      const failDir = path.join(root, 'retain-fail')
+      await writeManifest(root, 'retain-ok', { ping: 'node -e "console.log(\'pong\')"' })
+      await writeManifest(root, 'retain-fail', { boom: 'node -e "process.exit(2)"' })
+
+      const ok = brief.start(request(okDir, 'ping'))
+      // A zero-lifetime success can be pruned before a poll ever sees it end.
+      await waitFor(() => brief.get(ok.id) === undefined ? true : undefined)
+      const failed = brief.start(request(failDir, 'boom'))
+      await waitFor(() => {
+        const current = brief.get(failed.id)
+        return current !== undefined && current.status !== 'running' ? current : undefined
+      })
+
+      assert.equal(brief.get(ok.id), undefined)
+      assert.ok(brief.get(failed.id) !== undefined)
+    } finally {
+      brief.dispose()
+    }
+  })
 })

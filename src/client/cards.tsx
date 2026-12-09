@@ -10,7 +10,7 @@
 import * as React from 'react'
 import type { RunSummary } from '../protocol.ts'
 import {
-  CloseGlyph, MinimizeGlyph, PreviewGlyph, RestartGlyph, RestoreGlyph, RunScriptsIcon,
+  CloseGlyph, LogGlyph, MinimizeGlyph, PreviewGlyph, RestartGlyph, RestoreGlyph, RunScriptsIcon,
 } from './icons.tsx'
 import { store } from './store.ts'
 import type { PanelProps, Translate } from './types.ts'
@@ -67,6 +67,15 @@ function renderRow(run: RunSummary, t: Translate, commandKey: boolean): React.Re
       : React.createElement(React.Fragment, null,
         React.createElement(PreviewGlyph),
         React.createElement('span', { className: 'drs-preview-url' }, previewLabel(run.previewUrl)))),
+    React.createElement('button', {
+      type: 'button',
+      className: 'drs-icon-btn',
+      // A disabled control cannot be focused, so its title has to say why.
+      disabled: run.outputLines === 0,
+      title: run.outputLines === 0 ? t('log.empty') : t('action.log'),
+      'aria-label': run.outputLines === 0 ? t('log.empty') : `${t('action.log')} ${run.script}`,
+      onClick: () => store.openLog(run.id),
+    }, React.createElement(LogGlyph)),
     React.createElement('button', {
       type: 'button',
       className: 'drs-icon-btn',
@@ -161,6 +170,17 @@ export function RunScriptsCard(props: PanelProps): React.ReactElement | null {
       count > 0
         ? t('status.runningCount', { count })
         : t('title')),
+    React.createElement('button', {
+      type: 'button',
+      className: 'drs-icon-btn',
+      title: count > 0 ? `${t('action.closeAll')} (${String(count)})` : t('action.close'),
+      'aria-label': count > 0 ? `${t('action.closeAll')} (${String(count)})` : t('action.close'),
+      onClick: () => {
+        // Nothing is executing: closing only means taking the card away.
+        if (count === 0) store.clearNotice(noticeAt)
+        else void store.closeAll()
+      },
+    }, React.createElement(CloseGlyph)),
     React.createElement('button', {
       type: 'button',
       className: 'drs-icon-btn',

@@ -38,9 +38,19 @@ export function extractPreviewUrl(text: string): string | null {
   return trimmed.length > 'https://'.length ? trimmed : null
 }
 
+/** Which child stream a chunk arrived on. */
+export type OutputStream = 'stdout' | 'stderr'
+
 /** Incremental line splitter that also reports the unfinished tail. */
 export class OutputParser {
-  private partial = ''
+  /**
+   * The unfinished tail of each stream.
+   *
+   * One buffer per stream, not one shared: stdout can stop mid-line while stderr
+   * writes a whole line, and a shared tail would splice the two into a single
+   * fabricated line — which the log view then shows as if the script printed it.
+   */
+  private readonly partials: Record<OutputStream, string> = { stdout: '', stderr: '' }
   private preview: string | null = null
 
   /** The most recent loopback URL seen so far. */
@@ -51,14 +61,16 @@ export class OutputParser {
   /**
    * Feed one chunk and receive the complete lines it produced.
    * @param chunk - decoded stdout or stderr text.
+   * @param stream - which stream produced it; each keeps its own unfinished tail.
    * @returns complete lines, each already stripped and length-capped.
    */
-  push(chunk: string): string[] {
-    const combined = this.partial + chunk
+  push(chunk: string, stream: OutputStream = 'stdout'): string[] {
+    const combined = this.partials[stream] + chunk
     const segments = combined.split(/\r\n|\n|\r/u)
-    this.partial = segments.pop() ?? ''
-    if (this.partial.length > MAX_PARTIAL_LENGTH) this.partial = this.partial.slice(-MAX_PARTIAL_LENGTH)
-    this.observe(this.partial)
+    let tail = segments.pop() ?? ''
+    if (tail.length > MAX_PARTIAL_LENGTH) tail = tail.slice(-MAX_PARTIAL_LENGTH)
+    this.partials[stream] = tail
+    this.observe(tail)
     const lines: string[] = []
     for (const segment of segments) {
       const clean = stripAnsi(segment).trimEnd().slice(0, MAX_LINE_LENGTH)

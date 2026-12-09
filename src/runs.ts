@@ -10,8 +10,9 @@ import { accessSync, constants } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import type { RunScriptsConfig } from './config.ts'
+import { LogRing, type LogStream } from './log.ts'
 import { OutputParser } from './preview.ts'
-import type { PackageManager, RunStatus, RunSummary } from './protocol.ts'
+import type { PackageManager, RunLog, RunStatus, RunSummary } from './protocol.ts'
 
 /** How long a stop waits for SIGTERM before SIGKILL. */
 const STOP_GRACE_MS = 4000
@@ -114,8 +115,9 @@ interface RunRecord {
   summary: MutableRunSummary
   child: ChildProcess | null
   readonly parser: OutputParser
+  /** Retained output tail, served to the log view. */
+  readonly log: LogRing
   stopRequested: boolean
-  graceTimer: NodeJS.Timeout | null
   killTimer: NodeJS.Timeout | null
   pruneTimer: NodeJS.Timeout | null
 }
@@ -162,6 +164,30 @@ export class RunManager {
   get(id: string): RunSummary | undefined {
     const record = this.runs.get(id)
     return record === undefined ? undefined : { ...record.summary }
+  }
+
+  /**
+   * The retained output of one run, with everything the log view renders.
+   * @param id - run identity.
+   * @returns the log, or `undefined` when the run is no longer tracked.
+   */
+  log(id: string): RunLog | undefined {
+    const record = this.runs.get(id)
+    if (record === undefined) return undefined
+    const { summary } = record
+    return {
+      id: summary.id,
+      command: summary.command,
+      repoName: summary.repoName,
+      repoRelPath: summary.repoRelPath,
+      packageRelPath: summary.packageRelPath,
+      script: summary.script,
+      status: summary.status,
+      exitCode: summary.exitCode,
+      lines: record.log.lines(),
+      truncated: record.log.truncated,
+      total: record.log.total,
+    }
   }
 
   /** Number of runs currently executing. */
@@ -214,6 +240,7 @@ export class RunManager {
       exitCode: null,
       previewUrl: null,
       lastLine: null,
+      outputLines: 0,
       startedAt: Date.now(),
       endedAt: null,
     }
@@ -222,8 +249,8 @@ export class RunManager {
       summary,
       child: null,
       parser: new OutputParser(),
+      log: new LogRing(this.config.logLines),
       stopRequested: false,
-      graceTimer: null,
       killTimer: null,
       pruneTimer: null,
     }
@@ -244,10 +271,12 @@ export class RunManager {
     record.child = child
     child.stdout?.setEncoding('utf8')
     child.stderr?.setEncoding('utf8')
-    child.stdout?.on('data', (chunk: string) => { this.consume(record, chunk) })
-    child.stderr?.on('data', (chunk: string) => { this.consume(record, chunk) })
+    child.stdout?.on('data', (chunk: string) => { this.consume(record, chunk, 'stdout') })
+    child.stderr?.on('data', (chunk: string) => { this.consume(record, chunk, 'stderr') })
     child.once('error', (error: Error) => {
       record.summary.lastLine = error.message
+      record.log.push('stderr', error.message)
+      record.summary.outputLines = record.log.total
       this.finish(record, 'failed', null)
     })
     child.once('close', (code: number | null, signal: NodeJS.Signals | null) => {
@@ -261,10 +290,12 @@ export class RunManager {
   }
 
   /** Apply one output chunk to a record. */
-  private consume(record: RunRecord, chunk: string): void {
-    const lines = record.parser.push(chunk)
+  private consume(record: RunRecord, chunk: string, stream: LogStream): void {
+    const lines = record.parser.push(chunk, stream)
+    for (const line of lines) record.log.push(stream, line)
     const last = lines[lines.length - 1]
     if (last !== undefined) record.summary.lastLine = last
+    record.summary.outputLines = record.log.total
     if (record.parser.previewUrl !== null) record.summary.previewUrl = record.parser.previewUrl
   }
 
@@ -275,11 +306,17 @@ export class RunManager {
     record.summary.exitCode = code
     record.summary.endedAt = Date.now()
     record.child = null
-    if (record.graceTimer !== null) clearTimeout(record.graceTimer)
-    if (record.killTimer !== null) clearTimeout(record.killTimer)
-    record.graceTimer = null
-    record.killTimer = null
-    const lifetime = Math.max(0, this.config.retainFinishedSeconds) * 1000
+    // The direct child exiting does not mean the process group is empty: a
+    // script that traps SIGTERM leaves its own children running, and only the
+    // escalation timer can still reach them. It is kept for a stop request.
+    if (!record.stopRequested) {
+      if (record.killTimer !== null) clearTimeout(record.killTimer)
+      record.killTimer = null
+    }
+    // A failure is the one result a user needs to read afterwards, so it outlives
+    // the success and stop records that only fill the card for a moment.
+    const seconds = status === 'failed' ? this.config.retainFailedSeconds : this.config.retainFinishedSeconds
+    const lifetime = Math.max(0, seconds) * 1000
     const timer = setTimeout(() => {
       this.runs.delete(record.summary.id)
       this.enforceRetention()
@@ -288,11 +325,21 @@ export class RunManager {
     record.pruneTimer = timer
   }
 
-  /** Keep at most `maxRetainedRuns` finished runs, oldest first. */
+  /**
+   * Keep at most `maxRetainedRuns` finished runs, dropping the least useful first.
+   *
+   * A failure is what a user comes back to read, and its retention window is the
+   * long one, so the count bound must not quietly outrank it: successes and stops
+   * go before any failure, and only then by age.
+   */
   private enforceRetention(): void {
+    const rank = (record: RunRecord): number => (record.summary.status === 'failed' ? 1 : 0)
     const finished = [...this.runs.values()]
       .filter(record => record.summary.status !== 'running')
-      .sort((left, right) => left.summary.startedAt - right.summary.startedAt)
+      .sort((left, right) => {
+        if (rank(left) !== rank(right)) return rank(left) - rank(right)
+        return left.summary.startedAt - right.summary.startedAt
+      })
     const excess = finished.length - this.config.maxRetainedRuns
     for (let index = 0; index < excess; index += 1) {
       const record = finished[index]
@@ -354,12 +401,33 @@ export class RunManager {
   close(id: string): boolean {
     const record = this.runs.get(id)
     if (record === undefined) return false
-    if (record.summary.status === 'running') this.stop(id)
+    const wasRunning = record.summary.status === 'running'
+    if (wasRunning) this.stop(id)
     if (record.pruneTimer !== null) clearTimeout(record.pruneTimer)
-    if (record.killTimer !== null) clearTimeout(record.killTimer)
+    // A run we just asked to stop keeps its SIGKILL escalation: the record is
+    // about to leave the table, so nothing else could escalate a child that
+    // ignores SIGTERM, and `dispose()` would not find it either.
+    if (!wasRunning && record.killTimer !== null) clearTimeout(record.killTimer)
     record.pruneTimer = null
     this.runs.delete(id)
     return true
+  }
+
+  /**
+   * Stop and forget every executing run.
+   *
+   * Terminal runs stay: their output is the record of what went wrong, and the
+   * card's close button must not take that away.
+   * @returns how many runs were executing.
+   */
+  closeAll(): number {
+    let stopped = 0
+    for (const record of [...this.runs.values()]) {
+      if (record.summary.status !== 'running') continue
+      this.close(record.summary.id)
+      stopped += 1
+    }
+    return stopped
   }
 
   /** Stop and forget every run; called when the plugin unloads. */
@@ -369,7 +437,6 @@ export class RunManager {
     for (const record of [...this.runs.values()]) {
       if (record.pruneTimer !== null) clearTimeout(record.pruneTimer)
       if (record.killTimer !== null) clearTimeout(record.killTimer)
-      if (record.graceTimer !== null) clearTimeout(record.graceTimer)
       const child = record.child
       if (child === null) continue
       const pid = child.pid

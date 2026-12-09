@@ -1,7 +1,7 @@
 /** Thin JSON client over this plugin's Host routes. */
 import { ROUTE_PREFIX } from '../route.ts'
 import type {
-  ConfigSnapshot, JsonConfigValue, RouteResult, RunSummary, ScanResult, StateSnapshot,
+  ConfigSnapshot, JsonConfigValue, RouteResult, RunLog, RunSummary, ScanResult, StateSnapshot,
 } from '../protocol.ts'
 
 /** One refused request, carrying the Host's error code. */
@@ -94,6 +94,24 @@ export function closeRun(id: string): Promise<{ closed: true }> {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ id }),
+  })
+}
+
+/** Read the retained output tail of one run. */
+export function fetchLog(id: string): Promise<RunLog> {
+  return call<RunLog>('/runs/log', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ id }),
+  })
+}
+
+/** Stop every executing run; terminal runs keep their output. */
+export function closeAllRuns(): Promise<{ stopped: number }> {
+  return call<{ stopped: number }>('/runs/close-all', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({}),
   })
 }
 /** Read the live plugin configuration and whether this profile can write it. */
