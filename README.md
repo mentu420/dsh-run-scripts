@@ -22,9 +22,11 @@ A workspace usually holds a dozen repositories, and some of them are monorepos: 
 - **Recent commands come first.** A collapsible Recent group lists the commands run in this workspace across projects, newest first, with a relative time and the repository name; the selected package's scripts follow underneath.
 - **One search narrows both.** A single search box filters the Recent group and the script list at once, and typing expands the Recent group.
 - **One run control per script.** Clicking a script's name never starts anything; only the round button beside it does. A script that is already running turns that button into a running dot and disables it, so it cannot be started twice.
-- **One card tracks every run.** Repository, script, the preview address detected in the output, plus restart and close. A script leaves the card the moment it stops.
+- **One card tracks every run.** Repository, script, the preview address detected in the output, plus output, restart and close. A script leaves the card the moment it stops, and the card's `×` stops every script at once.
 
   ![The run card: repository, script, detected preview address, restart and close](docs/screenshots/card.png)
+
+- **A failure stays readable.** When a script fails the panel keeps a banner for it, and **View output** opens that run's output tail: stderr toned apart, with the exit code, the status and the command that ran. A running script can be watched the same way. Failures are kept for 15 minutes by default, across a page reload.
 
 - **Keyboard first.** `↑`/`↓` move along the rows, `←`/`→` move inside the toolbar or collapse and expand the Recent group, `Enter` runs, `Esc` clears the search — and holding an arrow key keeps moving. Four shortcuts open the dialog and jump to each control, all rebindable in the plugin configuration.
 - **Same view, two surfaces.** The sidebar entry opens Run scripts as a page; `Cmd/Ctrl+Shift+R` opens the same view as a dialog over whatever you were doing. Both show the same package and the same search, and the last workspace reopens on the next start.
@@ -65,7 +67,8 @@ Until the package is published to npm, install the checkout instead: **Plugins**
 1. Click **Run scripts** in the sidebar, or press `Cmd/Ctrl+Shift+R` to open the dialog from anywhere, including the composer.
 2. Pick a package with the repository picker — it lists every `package.json` of every repository, each sub-app of a monorepo on its own row.
 3. Find the script and click the round run button beside it. The panel reports something like "test started", and the script appears in the card at the top right.
-4. In the card, open the detected preview address, restart, or close; a stopped script leaves the card on its own.
+4. In the card, open the detected preview address, read the output, restart, or close that row; the card's `×` stops every script at once. A stopped script leaves the card on its own.
+5. When a script fails, come back to the panel: **View output** on the failure banner opens the same log view.
 
 To switch packages, go back to step 2. The search box narrows the Recent group and the script list together.
 
@@ -113,6 +116,8 @@ When the profile cannot write configuration (no config editor, or no owning Load
 | `scanTimeoutMs` | `12000` | Time limit for one workspace scan. |
 | `scanCacheSeconds` | `20` | How long one scan result is reused before rescanning. |
 | `retainFinishedSeconds` | `60` | How long a finished run stays visible before it is dropped. |
+| `retainFailedSeconds` | `900` | How long a failed run stays in memory, so its output remains readable. |
+| `logLines` | `400` | Most output lines kept per run for the log view, also bounded by 256 KiB. |
 | `shortcutPanel` | `primary+shift+KeyR` | Chord that opens the Run scripts dialog from anywhere. |
 | `shortcutWorkspace` | `primary+shift+KeyE` | Chord that focuses the workspace picker while a surface is open. |
 | `shortcutRepo` | `primary+shift+KeyK` | Chord that focuses the repository picker while a surface is open. |
@@ -147,6 +152,7 @@ The Host owns every decision. A scan root must be a workspace the Host already k
 - **Only `package.json` scripts.** Task runners such as `just`, `make`, or `turbo` pipelines are not enumerated.
 - **Only registered workspaces.** A scan root must be a workspace the Host already knows, and a script must live inside it.
 - **Nothing is persisted on the Host.** Runs live in memory: restarting DSH clears the card. Recent commands, the last workspace and the last package live in the browser's `localStorage`.
+- **Output lives in memory only.** Each run keeps its last `logLines` lines, up to 256 KiB; when earlier lines are dropped the log says so. Restarting DSH clears all output.
 - **Preview detection is heuristic.** Only a loopback URL printed by the process is picked up (`localhost`, `127.0.0.1`, `[::1]`, `0.0.0.0`).
 - **Linux browsers have no default shortcut.** The Web allowlist for Linux admits only a fixed set of chords, so none of the four shortcuts is bound there by default; on a Linux browser, bind them yourself in **Settings** → **Shortcuts**.
 - **The panel shows one package at a time.** That is the point of the picker, but it means a workspace-wide overview of every script is not available in one screen; switch packages with the repository picker instead.

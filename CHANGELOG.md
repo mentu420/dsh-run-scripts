@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- **A failed script's output is readable.** Every run now keeps a bounded output
+  tail (last 400 lines, 256 KiB) that a new log view renders with stderr toned
+  apart, the exit code, the status and the command. Open it from the panel's
+  failure banner or from the card's output button; a running script follows
+  along. The log can be copied, and the script relaunched from it.
+- **Failures outlive successes.** A failed run stays in memory for
+  `retainFailedSeconds` (default 900) instead of the 60-second success window, so
+  the reason is still there minutes later, and the failure banner is derived from
+  the run table — a page opened after the failure shows it too.
+- **The card closes everything.** The card header gained a `×` that stops every
+  executing script at once; failed runs keep their output, so closing the card
+  never loses the reason a script died.
+- Two new options: `retainFailedSeconds` and `logLines`, both editable in
+  Configure.
+- The card's `×` really stops everything: a script that traps `SIGTERM` now
+  still gets the `SIGKILL` escalation, instead of surviving with no row left to
+  stop it from. The finished-run count bound also evicts successes and stops
+  before any failure, so a long retention window is not silently cut short.
 - **The shortcut opens a dialog.** `⌘⇧R` now shows the Run scripts view as a
   modal over the page you are on, and pressing it again (or `Esc`) closes it. The
   sidebar entry still opens the same view as a page, and both surfaces show the
