@@ -3,15 +3,15 @@
  * Recent group, and the selected target's scripts.
  *
  * Keyboard model: the toolbar controls take focus through their own shortcuts,
- * and the list is one flat row chain with a roving tabindex — `↑`/`↓` walk it,
- * `←`/`→` collapse and expand the Recent group, `Enter` runs, `Esc` clears the
- * search. Tab only enters and leaves the list once.
+ * and the list is one flat row chain with a roving tabindex — the four arrows all
+ * walk it, `Enter` runs or collapses the Recent group, `Esc` clears the search.
+ * Tab only enters and leaves the list once.
  */
 import * as React from 'react'
 import type { PackageEntry, RepoEntry, ScanResult, ScriptEntry } from '../protocol.ts'
 import {
-  buildRowChain, filterRecents, filterScripts, firstRow, formatAgo, hasRow, lastRow,
-  packageOf, resolveRecents, resolveTarget, rowKey, stepControl, stepRow, targetLabel,
+  buildRowChain, filterRecents, filterScripts, firstRow, formatAgo, hasRow,
+  packageOf, resolveRecents, resolveTarget, rowKey, stepRow, targetLabel,
   targetsOf, type Ago, type ControlId, type ResolvedRecent, type Row, type ScriptPair,
   type Target,
 } from './rows.ts'
@@ -46,9 +46,9 @@ const CONTROL_KEYS: Readonly<Record<ControlId, string>> = {
 /**
  * Keys that only move the roving focus.
  *
- * Auto-repeat is welcome for these, so holding `↑`/`↓` walks the list instead
- * of moving one row; `Enter` and `Space` must stay single-shot because they
- * launch a script.
+ * Auto-repeat is welcome for these, so holding an arrow key walks the list
+ * instead of moving one row; `Enter` and `Space` must stay single-shot because
+ * they launch a script.
  */
 const MOVE_KEYS: ReadonlySet<string> = new Set([
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End',
@@ -294,15 +294,18 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
   /** Choose one target and remember it. */
   const chooseTarget = (next: Target): void => {
     setSharedTarget(next)
-    setFocused(null)
     if (root !== null) setSelectedTarget(root, next)
     setPicker(null)
+    // The picker held the focus and is now gone; hand it back to the trigger so
+    // the arrows keep working instead of landing on the document.
+    focusControl('repo')
   }
 
   /** Toggle the Recent group and remember the choice. */
   const toggleCollapsed = (next?: boolean): void => {
     const value = next ?? !collapsed
-    // A held arrow key repeats this; only a real change may touch storage.
+    // `Enter` and the group header both reach this; only a real change may
+    // touch storage.
     if (value === collapsed) return
     setSharedCollapsed(value)
     if (root !== null) setRecentCollapsed(root, value)
@@ -335,62 +338,56 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
     store.bumpRecent()
   }
 
+  /**
+   * Answer whether one row can take the roving focus right now.
+   *
+   * The repository picker is disabled while a scan runs, and a disabled button
+   * silently refuses focus — the arrows must step over it instead of dying.
+   * @param row - the row about to receive focus.
+   */
+  const takesFocus = (row: Row): boolean =>
+    !(row.kind === 'control' && row.control === 'repo' && pickerOptions.length === 0)
+
   /** Handle every arrow/activation key for one row. */
   const onRowKeyDown = (event: React.KeyboardEvent<HTMLElement>, row: Row): void => {
     // A held arrow key repeats the move; a held Enter must not run again.
-    if (event.repeat && !MOVE_KEYS.has(event.key)) return
+    if (event.repeat && !MOVE_KEYS.has(event.key)) {
+      // Swallow the native activation too: a picker hands focus back to its
+      // trigger, and a still-held Enter would otherwise click that button and
+      // reopen the dropdown it just closed.
+      if (event.key === 'Enter' || event.key === ' ') event.preventDefault()
+      return
+    }
     const move = (delta: number): void => {
-      const next = stepRow(chain, rowKey(row), delta)
-      if (next !== null) moveFocus(rowKey(next))
+      // A control that cannot take focus right now (the repository picker while a
+      // scan is running) is stepped over instead of swallowing the key.
+      let cursor = stepRow(chain, rowKey(row), delta)
+      while (cursor !== null && !takesFocus(cursor)) {
+        cursor = stepRow(chain, rowKey(cursor), delta)
+      }
+      if (cursor !== null) moveFocus(rowKey(cursor))
     }
     switch (event.key) {
       case 'ArrowDown':
+      case 'ArrowRight':
         event.preventDefault()
         move(1)
         return
       case 'ArrowUp':
+      case 'ArrowLeft':
         event.preventDefault()
         move(-1)
         return
       case 'Home': {
         event.preventDefault()
-        const first = firstRow(chain)
-        if (first !== null) moveFocus(rowKey(first))
+        const first = chain.find(takesFocus)
+        if (first !== undefined) moveFocus(rowKey(first))
         return
       }
       case 'End': {
         event.preventDefault()
-        const last = lastRow(chain)
-        if (last !== null) moveFocus(rowKey(last))
-        return
-      }
-      case 'ArrowRight': {
-        event.preventDefault()
-        // The toolbar strip is horizontal: sideways moves stay inside it.
-        if (row.kind === 'control') {
-          const next = stepControl(row.control, 1)
-          if (next !== null) focusControl(next)
-          return
-        }
-        if (row.kind === 'recentGroup' && collapsed) {
-          toggleCollapsed(false)
-          return
-        }
-        move(1)
-        return
-      }
-      case 'ArrowLeft': {
-        event.preventDefault()
-        if (row.kind === 'control') {
-          const next = stepControl(row.control, -1)
-          if (next !== null) focusControl(next)
-          return
-        }
-        if (row.kind === 'recentGroup') {
-          toggleCollapsed(true)
-          return
-        }
-        if (row.kind === 'recent') moveFocus('recentGroup')
+        const last = [...chain].reverse().find(takesFocus)
+        if (last !== undefined) moveFocus(rowKey(last))
         return
       }
       case 'Enter':
@@ -505,8 +502,9 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
       tabIndex: tabbable === rowKey({ kind: 'control', control: 'search' }) ? 0 : -1,
       onChange: (event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value),
       onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => {
-        // Typing belongs to the input; only the navigation keys bubble to the
-        // row model, so the arrows can leave the box for the list.
+        // Typing belongs to the input: the vertical arrows and Home/End bubble
+        // to the row model so focus can leave for the list, while ←/→ stay with
+        // the caret.
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp'
           || event.key === 'Home' || event.key === 'End') {
           onRowKeyDown(event, { kind: 'control', control: 'search' })
@@ -535,6 +533,7 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
           selected: option.path === root,
           onPick: () => {
             setPicker(null)
+            focusControl('workspace')
             void store.selectRoot(option.path)
           },
         }))

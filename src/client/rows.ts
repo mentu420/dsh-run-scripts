@@ -1,10 +1,11 @@
 /**
  * The panel's keyboard row chain and the small pure helpers around it.
  *
- * The tree is one flat, ordered chain of rows: a Recent group header, its
- * recent commands, then every script of the selected target. The panel gives the
- * chain a roving tabindex — exactly one row is tabbable — and this module owns
- * the ordering and movement rules, so both are testable without a DOM.
+ * The panel is one flat, ordered chain of rows: the three toolbar controls, a
+ * Recent group header, its recent commands, then every script of the selected
+ * target. The panel gives the chain a roving tabindex — exactly one row is
+ * tabbable — and this module owns the ordering and movement rules, so both are
+ * testable without a DOM.
  */
 import type { PackageEntry, RepoEntry, ScriptEntry } from '../protocol.ts'
 import type { RecentEntry } from './prefs.ts'
@@ -185,18 +186,6 @@ export function buildRowChain(input: ChainInput): Row[] {
     }
   }
   return rows
-}
-
-/**
- * Move sideways inside the toolbar strip.
- * @param control - the control in focus.
- * @param delta - `1` right, `-1` left.
- * @returns the neighbour, or `null` at either end.
- */
-export function stepControl(control: ControlId, delta: number): ControlId | null {
-  const index = CONTROLS.indexOf(control)
-  if (index === -1) return null
-  return CONTROLS[index + delta] ?? null
 }
 
 /** Index of one row key, or `-1`. */

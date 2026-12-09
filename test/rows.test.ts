@@ -4,7 +4,7 @@ import { describe, test } from 'node:test'
 import type { PackageEntry, RepoEntry } from '../src/protocol.ts'
 import {
   buildRowChain, filterRecents, filterScripts, firstRow, formatAgo, hasRow, indexOfRow,
-  lastRow, packageOf, resolveRecents, resolveTarget, rowKey, stepControl, stepRow, targetLabel,
+  lastRow, packageOf, resolveRecents, resolveTarget, rowKey, stepRow, targetLabel,
   targetsOf, type ResolvedRecent, type ScriptPair, type Target,
 } from '../src/client/rows.ts'
 
@@ -213,16 +213,6 @@ describe('movement', () => {
     assert.equal(rowKey(lastRow(empty) as never), 'control\u0000search')
     // Nothing below the toolbar to step into.
     assert.equal(stepRow(empty, 'control\u0000search', 1), null)
-  })
-})
-
-describe('stepControl', () => {
-  test('moves sideways through the toolbar and stops at both ends', () => {
-    assert.equal(stepControl('workspace', 1), 'repo')
-    assert.equal(stepControl('repo', 1), 'search')
-    assert.equal(stepControl('search', 1), null)
-    assert.equal(stepControl('search', -1), 'repo')
-    assert.equal(stepControl('workspace', -1), null)
   })
 })
 
