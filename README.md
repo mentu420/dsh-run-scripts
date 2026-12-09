@@ -10,19 +10,19 @@ English · [中文](README.zh.md)
 
 </div>
 
-Run the `package.json` scripts of every Git repository in your [DSH] workspace — from one panel, without a terminal.
+Run the `package.json` scripts of every Git repository in your [DSH] workspace — from one dialog, without a terminal.
 
 A workspace usually holds a dozen repositories, and some of them are monorepos: one repository can carry several apps and shared packages, each with its own `package.json`. Running `dev` for one of them means remembering which directory it lives in, which package manager it uses, and typing the `cd` before the command. This plugin removes that: **scan the workspace → group by repository → one run control per script → every running script tracked in a single card.**
 
 - **Grouped by repository, then by package.** A monorepo is one entry whose sub-apps appear as collapsible package groups. A script runs in the directory that owns its `package.json`, so `apps/web`'s `dev` never runs at the repository root.
 - **A run control per script.** Clicking a script's name never starts anything; only the round button beside it does.
 - **One card for everything running.** Repository, script, the preview address detected in the output, plus restart and close. A script leaves the card the moment it stops.
-- **Control what you see.** Repositories are scanned automatically; the eye button picks which ones the panel lists, remembered per workspace, and the last workspace reopens on the next start.
-- **Keyboard first.** `↑`/`↓` move along the rows, `←`/`→` collapse and expand, `Enter` runs, `Esc` closes the repository. `Cmd/Ctrl+Shift+R` opens the panel from anywhere.
+- **Same view, two surfaces.** The sidebar entry opens Run scripts as a page; `Cmd/Ctrl+Shift+R` opens the same view as a dialog over whatever you were doing. Both show the same package and the same search, and the last workspace reopens on the next start.
+- **Keyboard first.** `↑`/`↓` move along the rows, `←`/`→` collapse and expand, `Enter` runs, `Esc` closes the dialog. `Cmd/Ctrl+Shift+R` opens it from anywhere, including the composer.
 
 ## Showcase
 
-> The panel: the workspace and repository pickers with the script search on one row, the Recent group, and the selected package's scripts.
+> The Run scripts view — shown here as the dialog, and also available as a page from the sidebar: the workspace and repository pickers with the script search on one row, the Recent group, and the selected package's scripts.
 >
 > ![The Run scripts panel: pickers and search on one row, Recent group, script list](docs/screenshots/panel.png)
 
@@ -63,10 +63,10 @@ When the profile cannot write configuration (no config editor, or no owning Load
 | `scanTimeoutMs` | `12000` | Time limit for one workspace scan. |
 | `scanCacheSeconds` | `20` | How long one scan result is reused before rescanning. |
 | `retainFinishedSeconds` | `60` | How long a finished run stays visible before it is dropped. |
-| `shortcutPanel` | `primary+shift+KeyR` | Chord that opens the panel from anywhere. |
-| `shortcutWorkspace` | `primary+shift+KeyW` | Chord that focuses the workspace picker while the panel is open. |
-| `shortcutRepo` | `primary+shift+KeyK` | Chord that focuses the repository picker while the panel is open. |
-| `shortcutSearch` | `primary+shift+KeyS` | Chord that focuses the script search while the panel is open. |
+| `shortcutPanel` | `primary+shift+KeyR` | Chord that opens the Run scripts dialog from anywhere. |
+| `shortcutWorkspace` | `primary+shift+KeyE` | Chord that focuses the workspace picker while a surface is open. |
+| `shortcutRepo` | `primary+shift+KeyK` | Chord that focuses the repository picker while a surface is open. |
+| `shortcutSearch` | `primary+shift+KeyS` | Chord that focuses the script search while a surface is open. |
 
 A shortcut is written as `modifier+…+Key`: `primary` is ⌘ on macOS and Ctrl
 elsewhere, and the other modifiers are `control`, `alt`, `shift` and `meta`.
@@ -85,9 +85,9 @@ To set them by hand instead, patch this plugin's row in your profile's `cordis.p
 
 Bridges three surfaces inside [DSH]:
 
-- A **`main` panel** that scans the workspace and renders the repository tree. The Host answers the scan over its own routes; the browser half never touches the filesystem.
+- A **`main` page and a frame-overlay dialog** that render the same view: the repository tree, the Recent group and the script list. The Host answers the scan over its own routes; the browser half never touches the filesystem.
 - A **run table** in the Host process that spawns `<package manager> run <script>` in the package directory, keeps the last output line and any loopback URL it printed, and stops the whole process group when asked.
-- A **floating card** in the frame overlay, pinned to the conversation header's corner, that reads that run table.
+- A **floating card**, pinned to the conversation header's corner, that reads that run table.
 
 The Host owns every decision. A scan root must be a workspace the Host already knows; a launch directory must live inside it and declare the requested script; and only `<package manager> run <script>` is ever executed — the browser never sends a command string.
 
@@ -95,8 +95,8 @@ The Host owns every decision. A scan root must be a workspace the Host already k
 
 | Key | Action |
 | --- | --- |
-| `Cmd/Ctrl+Shift+R` | Open the panel from anywhere, including the composer |
-| `Cmd/Ctrl+Shift+W` | Focus the workspace picker |
+| `Cmd/Ctrl+Shift+R` | Open or close the Run scripts dialog from anywhere, including the composer |
+| `Cmd/Ctrl+Shift+E` | Focus the workspace picker |
 | `Cmd/Ctrl+Shift+K` | Focus the repository picker |
 | `Cmd/Ctrl+Shift+S` | Focus the script search |
 | `↑` / `↓` | Move along the rows (Recent group → recent commands → scripts) |
@@ -106,7 +106,7 @@ The Host owns every decision. A scan root must be a workspace the Host already k
 | `Home` / `End` | First or last row |
 
 The first shortcut works everywhere; the three focus shortcuts act only while the
-panel is open. The list is one flat row chain with a roving tabindex, so `Tab`
+dialog or the sidebar page is showing. The list is one flat row chain with a roving tabindex, so `Tab`
 enters and leaves it once instead of stepping through every row.
 
 Every shortcut is configurable in **Plugins** → **Run scripts** → **Configure**,

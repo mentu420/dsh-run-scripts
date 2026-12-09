@@ -17,6 +17,7 @@ import { RunScriptsIcon } from './client/icons.tsx'
 import { EN, NS, ZH } from './client/locale.ts'
 import { RunScriptsPanel } from './client/panel.tsx'
 import { registerCommands } from './client/shortcut.ts'
+import { RunScriptsDialog } from './client/dialog.tsx'
 import { store } from './client/store.ts'
 import { installStyles } from './client/styles.ts'
 import type {
@@ -45,6 +46,13 @@ export function apply(ctx: Context): void {
     : locale.bind(NS)
 
   ctx.effect(() => installStyles(), 'run-scripts: styles')
+
+  // The run table is polled for as long as the plugin is loaded. Binding this to
+  // a surface's mount meant opening only the modal never started polling.
+  ctx.effect(() => {
+    store.attach()
+    return () => { store.detach() }
+  }, 'run-scripts: store')
 
   const slots = ctx.get('slots') as SlotsServiceLike | undefined
   if (slots === undefined) return
@@ -81,19 +89,34 @@ export function apply(ctx: Context): void {
     locale: NS,
   }, RunScriptsCard))
 
+  slots.inject('shell.overlay', () => slots.register({
+    name: 'shell.overlay',
+    id: 'run-scripts-dialog',
+    order: 20,
+    locale: NS,
+  }, RunScriptsDialog))
+
   ctx.inject(['shortcuts', 'layout'], (scope) => {
     const shortcuts = scope.get('shortcuts') as ShortcutsServiceLike | undefined
     if (shortcuts === undefined) return
     const layout = scope.get('layout') as LayoutServiceLikeWithInfo | undefined
 
-    /** Answer whether this plugin's panel is the one on screen. */
-    const isPanelActive = (): boolean => layout?.panelInfo.getSnapshot().activePanelId === PANEL_ID
+    /**
+     * Answer whether one of this plugin's surfaces is on screen.
+     *
+     * The focus commands must not consume a chord the user pressed while looking
+     * at something else, so both the modal and the sidebar page count.
+     */
+    const isSurfaceActive = (): boolean => store.getSnapshot().dialogOpen
+      || layout?.panelInfo.getSnapshot().activePanelId === PANEL_ID
 
     /** Run one command's action. */
     const run = (action: CommandAction): void => {
-      layout?.selectPanel(PANEL_ID)
-      if (action === 'open') store.requestFocus('list')
-      else if (action === 'workspace') store.requestFocus('workspace')
+      if (action === 'open') {
+        store.toggleDialog()
+        return
+      }
+      if (action === 'workspace') store.requestFocus('workspace')
       else if (action === 'repo') store.requestFocus('repo')
       else store.requestFocus('search')
     }
@@ -103,7 +126,7 @@ export function apply(ctx: Context): void {
     // Register with the built-in chords first so the shortcuts work before the
     // first `/state` answer; re-register when the configuration differs.
     let dispose = registerCommands(
-      { shortcuts, label, isPanelActive, run, reportError: message => store.setShortcutError(message) },
+      { shortcuts, label, isSurfaceActive, run, reportError: message => store.setShortcutError(message) },
       null,
     )
     scope.effect(() => () => { dispose() }, 'run-scripts: shortcuts')
@@ -118,7 +141,7 @@ export function apply(ctx: Context): void {
         applied = signature
         dispose()
         dispose = registerCommands(
-          { shortcuts, label, isPanelActive, run, reportError: message => store.setShortcutError(message) },
+          { shortcuts, label, isSurfaceActive, run, reportError: message => store.setShortcutError(message) },
           config,
         )
       }

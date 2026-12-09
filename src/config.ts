@@ -6,7 +6,7 @@ import type { PackageManagerChoice } from './protocol.ts'
 /** Built-in chords, used as schema defaults and as the client's first registration. */
 export const DEFAULT_SHORTCUTS = {
   panel: 'primary+shift+KeyR',
-  workspace: 'primary+shift+KeyW',
+  workspace: 'primary+shift+KeyE',
   repo: 'primary+shift+KeyK',
   search: 'primary+shift+KeyS',
 } as const
@@ -74,7 +74,7 @@ export const Config: Schema<RunScriptsConfig> = Schema.object({
   shortcutPanel: Schema.string().default(DEFAULT_SHORTCUTS.panel)
     .description('Chord that opens the panel from anywhere, e.g. primary+shift+KeyR.'),
   shortcutWorkspace: Schema.string().default(DEFAULT_SHORTCUTS.workspace)
-    .description('Chord that focuses the workspace picker, e.g. primary+shift+KeyW.'),
+    .description('Chord that focuses the workspace picker, e.g. primary+shift+KeyE.'),
   shortcutRepo: Schema.string().default(DEFAULT_SHORTCUTS.repo)
     .description('Chord that focuses the repository picker, e.g. primary+shift+KeyK.'),
   shortcutSearch: Schema.string().default(DEFAULT_SHORTCUTS.search)

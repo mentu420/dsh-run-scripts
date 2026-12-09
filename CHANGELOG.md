@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **The shortcut opens a dialog.** `⌘⇧R` now shows the Run scripts view as a
+  modal over the page you are on, and pressing it again (or `Esc`) closes it. The
+  sidebar entry still opens the same view as a page, and both surfaces show the
+  same package, search word and Recent state.
+- **The workspace shortcut is now `⌘⇧E`** (was `⌘⇧W`). Every shortcut stays
+  rebindable in Configure.
 - **Layout rework.** The panel now focuses one target instead of paging through
   every repository. A single toolbar row holds the workspace picker, the
   repository picker (which lists every package of a monorepo, one entry each) and
@@ -10,10 +16,10 @@
 - **Search filters both groups.** Searching no longer hides Recent: each group
   keeps the entries that match, and the Recent group opens automatically while a
   query is active.
-- **Four configurable shortcuts.** `⌘⇧R` opens the panel, `⌘⇧W` focuses the
+- **Four configurable shortcuts.** `⌘⇧R` opens the dialog, `⌘⇧E` focuses the
   workspace picker, `⌘⇧K` the repository picker and `⌘⇧S` the script search. All
-  four are editable in the bundle's Configure page, and the panel shows the
-  configured keycaps. The three focus shortcuts act only while the panel is open.
+  four are editable in the bundle's Configure page, and the view shows the
+  configured keycaps. The three focus shortcuts act only while a surface is open.
 - **Removed** the workspace-wide search over repository and package names, and
   the hide/show-repository control with its checklist dialog; picking a target
   replaces both.

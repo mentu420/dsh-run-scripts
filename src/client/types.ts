@@ -100,6 +100,13 @@ export interface SlotStandardProps {
 /** Props of a panel component registered with a locale namespace. */
 export interface PanelProps extends SlotStandardProps {
   readonly t?: Translate
+  /**
+   * Which surface renders the panel.
+   *
+   * `page` is the sidebar's main column, `dialog` is the modal the shortcut
+   * opens. Only the frame differs; the panel's contents are shared.
+   */
+  readonly surface?: 'page' | 'dialog'
 }
 
 /** Props of an icon component in the sidebar panel list. */

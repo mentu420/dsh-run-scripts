@@ -1,1 +1,1 @@
-![The Run scripts panel with a filtered repository list and its scripts](screenshots/panel.png)
+![The Run scripts dialog: pickers and search on one row, the Recent group, and the selected package's scripts](screenshots/panel.png)

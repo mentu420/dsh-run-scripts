@@ -21,6 +21,10 @@ import {
 } from './prefs.ts'
 import { ChevronDown, ChevronRight, ClockGlyph, FolderGlyph, PlayGlyph, TrashGlyph } from './icons.tsx'
 import { currentKeycaps, subscribeKeycaps, type CommandKey } from './shortcut.ts'
+import {
+  panelUi, resetForWorkspace, setCollapsed as setSharedCollapsed, setQuery as setSharedQuery,
+  setTarget as setSharedTarget, subscribePanelUi,
+} from './ui.ts'
 import { store, type Notice, type StoreState } from './store.ts'
 import type { PanelProps, Translate } from './types.ts'
 
@@ -87,8 +91,12 @@ function agoText(ago: Ago, t: Translate): string {
 /** Panel component. */
 export function RunScriptsPanel(props: PanelProps): React.ReactElement {
   const t: Translate = props.t ?? ((key: string) => key)
+  const dialog = props.surface === 'dialog'
   const state = React.useSyncExternalStore(store.subscribe, store.getSnapshot)
   const caps = React.useSyncExternalStore(subscribeKeycaps, currentKeycaps)
+  // Query, target and collapse live in a shared document so the sidebar page and
+  // the modal always show the same package and the same search word.
+  const ui = React.useSyncExternalStore(subscribePanelUi, panelUi)
 
   const latestSelector = React.useMemo(() => (snapshot: {
     readonly ids: readonly string[]
@@ -111,20 +119,15 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
   const workspaceRef = React.useRef<HTMLButtonElement | null>(null)
   const repoRef = React.useRef<HTMLButtonElement | null>(null)
 
-  const [query, setQuery] = React.useState('')
-  const [target, setTarget] = React.useState<Target | null>(null)
-  const [collapsed, setCollapsed] = React.useState(false)
+  const { query, target, collapsed } = ui
+  const setQuery = setSharedQuery
+  const setCollapsed = setSharedCollapsed
   const [focused, setFocused] = React.useState<string | null>(null)
   const [focusTicket, setFocusTicket] = React.useState(0)
   const pendingFocus = React.useRef<string | null>(null)
   const [picker, setPicker] = React.useState<'workspace' | 'repo' | null>(null)
   // The layer is absolutely positioned, so it needs the trigger's own rect.
   const [pickerAnchor, setPickerAnchor] = React.useState<{ left: number; top: number } | null>(null)
-
-  React.useEffect(() => {
-    store.attach()
-    return () => { store.detach() }
-  }, [])
 
   const root = state.root ?? state.workspaces[0]?.path ?? null
   const repos = state.scan?.repos ?? []
@@ -150,13 +153,9 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
   React.useEffect(() => {
     if (root === null) return
     if (state.scan === null) return
-    setTarget(current => {
-      const stored = selectedTarget(root)
-      const resolved = resolveTarget(stored ?? current, state.scan?.repos ?? [])
-      return resolved
-    })
-    setCollapsed(recentCollapsed(root))
-    setQuery('')
+    const stored = selectedTarget(root)
+    const resolved = resolveTarget(stored ?? panelUi().target, state.scan.repos)
+    resetForWorkspace(resolved, recentCollapsed(root))
   }, [root, state.scan])
 
   const targetPkg = React.useMemo(() => packageOf(target ?? { repoRelPath: '', packageRelPath: '' }, repos), [target, repos])
@@ -283,7 +282,7 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
 
   /** Choose one target and remember it. */
   const chooseTarget = (next: Target): void => {
-    setTarget(next)
+    setSharedTarget(next)
     setFocused(null)
     if (root !== null) setSelectedTarget(root, next)
     setPicker(null)
@@ -292,7 +291,7 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
   /** Toggle the Recent group and remember the choice. */
   const toggleCollapsed = (next?: boolean): void => {
     const value = next ?? !collapsed
-    setCollapsed(value)
+    setSharedCollapsed(value)
     if (root !== null) setRecentCollapsed(root, value)
   }
 
@@ -431,8 +430,9 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
 
   const capOf = (key: CommandKey): readonly string[] => caps.get(key) ?? []
 
+  // The modal draws its own title bar, so only the page surface needs one.
   const heading = React.createElement('div', { className: 'drs-heading' },
-    React.createElement('h1', null, t('title')),
+    dialog ? null : React.createElement('h1', null, t('title')),
     React.createElement('div', { className: 'drs-heading-actions' },
       React.createElement('button', {
         type: 'button',
@@ -621,7 +621,7 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
     'aria-label': t('title'),
   }, rowNodes)
 
-  return React.createElement('div', { className: 'drs-page' },
+  return React.createElement('div', { className: dialog ? 'drs-page drs-page-dialog' : 'drs-page' },
     React.createElement('div', { className: 'drs-scroll' },
       React.createElement('div', { className: 'drs-content' },
         heading,

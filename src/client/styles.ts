@@ -604,6 +604,85 @@ export const STYLES = `
 }
 .drs-preview-btn:disabled { color: var(--dsw-alias-label-caption); border-color: var(--dsw-alias-border-l1); cursor: default; }
 @media (hover: hover) { .drs-preview-btn:not(:disabled):hover { border-color: var(--dsw-alias-state-business-primary); color: var(--dsw-alias-label-primary); } }
+
+/* ---- modal dialog ---- */
+.drs-dialog-layer {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.drs-dialog-backdrop {
+  position: absolute;
+  inset: 0;
+  background: var(--dsw-alias-bg-mask-1);
+}
+.drs-dialog {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(880px, 100%);
+  max-height: min(80vh, 720px);
+  overflow: hidden;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 16px;
+  background: var(--dsw-alias-bg-base);
+  box-shadow: var(--dsw-elevation-panel);
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.drs-dialog-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px 12px 20px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l1);
+}
+.drs-dialog-title {
+  min-width: 0;
+  margin: 0;
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 500;
+}
+.drs-dialog-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+/* The modal owns the frame, so the panel drops its page chrome inside it. */
+.drs-page-dialog {
+  background: transparent;
+}
+.drs-page-dialog .drs-heading {
+  padding-top: 0;
+  margin-bottom: 12px;
+}
+.drs-page-dialog .drs-content {
+  max-width: none;
+  padding: 16px 20px 20px;
+}
+.drs-page-dialog .drs-subtitle {
+  margin-bottom: 12px;
+}
+@media (max-width: 767px) {
+  .drs-dialog-layer { padding: 0; }
+  .drs-dialog {
+    width: 100%;
+    max-height: 100vh;
+    height: 100%;
+    max-height: 100dvh;
+    border: 0;
+    border-radius: 0;
+  }
+  .drs-page-dialog .drs-content { padding-inline: 16px; }
+}
 `
 
 /** Install the stylesheet and return its disposer. */
