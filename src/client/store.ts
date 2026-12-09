@@ -65,6 +65,8 @@ export interface StoreState {
   readonly notice: Notice | null
   /** Last failed run, shown until dismissed so its reason is not lost. */
   readonly lastFailure: FailureRecord | null
+  /** Whether the modal the shortcut opens is on screen. */
+  readonly dialogOpen: boolean
   /** Bumped when a shortcut asks the panel to take focus. */
   readonly focusRequest: number
   /** Which control the focus request targets. */
@@ -113,6 +115,7 @@ export class RunScriptsStore {
     recentRevision: 0,
     notice: null,
     lastFailure: null,
+    dialogOpen: false,
     focusRequest: 0,
     focusTarget: 'list',
     anchor: null,
@@ -475,6 +478,28 @@ export class RunScriptsStore {
   dismissFailure(): void {
     if (this.state.lastFailure === null) return
     this.patch({ lastFailure: null })
+  }
+
+  /**
+   * Ask for the modal to be shown.
+   *
+   * Focus is requested in the same patch so the surface opens with the list
+   * ready for the arrows instead of the user pressing a second key.
+   */
+  openDialog(): void {
+    this.patch({ dialogOpen: true, focusRequest: this.state.focusRequest + 1, focusTarget: 'list' })
+  }
+
+  /** Hide the modal. */
+  closeDialog(): void {
+    if (!this.state.dialogOpen) return
+    this.patch({ dialogOpen: false })
+  }
+
+  /** Show the modal when hidden, hide it when shown. */
+  toggleDialog(): void {
+    if (this.state.dialogOpen) this.closeDialog()
+    else this.openDialog()
   }
 
   /** Drop a stale notice once its toast window passed. */

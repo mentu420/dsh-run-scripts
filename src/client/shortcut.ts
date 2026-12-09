@@ -71,8 +71,8 @@ export interface ShortcutHost {
   readonly shortcuts: ShortcutsServiceLike
   /** Label for one command, in the current language. */
   readonly label: (key: CommandKey) => string
-  /** Whether the panel is the active main panel. */
-  readonly isPanelActive: () => boolean
+  /** Whether one of this plugin's surfaces is on screen. */
+  readonly isSurfaceActive: () => boolean
   /** Run one command's action. */
   readonly run: (action: CommandAction) => void
   /** Report a registration failure, or `null` when it worked. */
@@ -101,12 +101,13 @@ export function registerCommands(host: ShortcutHost, config: ShortcutConfig | nu
         label: () => host.label(key),
         aliases: ALIASES_OF[key],
         defaults: chordDefaults(binding),
-        // Only opening the panel works from anywhere; the three focus commands
-        // belong to the panel and must not swallow keys elsewhere.
+        // Only opening the dialog works from anywhere; the three focus commands
+        // belong to whichever surface is on screen and must not swallow keys
+        // elsewhere.
         regions: key === 'panel' ? ['page', 'editable', 'terminal'] : ['page'],
         modals: [],
         resolve: () => {
-          if (key !== 'panel' && !host.isPanelActive()) return { status: 'pass' }
+          if (key !== 'panel' && !host.isSurfaceActive()) return { status: 'pass' }
           return {
             status: 'handled',
             run: () => { host.run(action) },
