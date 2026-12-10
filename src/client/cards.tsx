@@ -173,6 +173,13 @@ export function RunScriptsCard(props: PanelProps): React.ReactElement | null {
     React.createElement('button', {
       type: 'button',
       className: 'drs-icon-btn',
+      title: t('action.minimize'),
+      'aria-label': t('action.minimize'),
+      onClick: () => store.toggleMinimized(),
+    }, React.createElement(MinimizeGlyph)),
+    React.createElement('button', {
+      type: 'button',
+      className: 'drs-icon-btn',
       title: count > 0 ? `${t('action.closeAll')} (${String(count)})` : t('action.close'),
       'aria-label': count > 0 ? `${t('action.closeAll')} (${String(count)})` : t('action.close'),
       onClick: () => {
@@ -181,13 +188,6 @@ export function RunScriptsCard(props: PanelProps): React.ReactElement | null {
         else void store.closeAll()
       },
     }, React.createElement(CloseGlyph)),
-    React.createElement('button', {
-      type: 'button',
-      className: 'drs-icon-btn',
-      title: t('action.minimize'),
-      'aria-label': t('action.minimize'),
-      onClick: () => store.toggleMinimized(),
-    }, React.createElement(MinimizeGlyph)),
   ),
   noticeText === ''
     ? null
