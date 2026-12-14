@@ -69,6 +69,11 @@
 - Recent commands can be deleted individually.
 - The panel reopens the workspace it scanned last.
 - The shortcut is `Cmd/Ctrl+Shift+R`. It previously failed to register at all: the Linux Web profile only admits a fixed set of chords, and an inadmissible default made the whole registration throw. A registration failure is now shown in the panel instead of being silent.
+- **Runs on DSH 0.3.0.** `engines.dsh` now accepts the `0.3.0` line as well as the
+  `0.2.x` releases it already supported, so the plugin no longer disappears from
+  a profile that upgraded to `0.3.0` — on 0.3.0 it was refused with
+  `incompatible-version` and its sidebar entry vanished, although the code itself
+  needed no change.
 
 ## 0.1.0
 

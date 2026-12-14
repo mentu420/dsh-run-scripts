@@ -59,7 +59,7 @@ Until the package is published to npm, install the checkout instead: **Plugins**
 
 ### Compatibility
 
-- [DeepSeek (DSH)](https://github.com/deepseek-ai/deepseek-harness) `>=0.2.1 <0.3.0`
+- [DeepSeek (DSH)](https://github.com/deepseek-ai/deepseek-harness) `>=0.2.1 <0.3.0-0 || ^0.3.0-rc.1`
 - Node.js 24 or newer
 
 ## 🚀 Usage
