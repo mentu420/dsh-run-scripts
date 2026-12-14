@@ -59,7 +59,7 @@ npx @deepseek-ai/dsh plugin --profile <name> add dsh-run-scripts
 
 ### 兼容性
 
-- [DeepSeek (DSH)](https://github.com/deepseek-ai/deepseek-harness) `>=0.2.1 <0.3.0`
+- [DeepSeek (DSH)](https://github.com/deepseek-ai/deepseek-harness) `>=0.2.1 <0.3.0-0 || ^0.3.0-rc.1`
 - Node.js 24 或更高版本
 
 ## 🚀 用法
