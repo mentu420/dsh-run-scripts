@@ -1,7 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.1.0
 
+First release. The bullets are newest first.
+
+- **Installs without an npm account.** The release workflow now packs
+  `dsh-run-scripts-<version>.tgz` plus a stable `dsh-run-scripts.tgz` copy and
+  attaches both to the GitHub release, so
+  `dsh plugin add <release tarball URL>` is a supported install path; the npm
+  publish step runs only when `NPM_TOKEN` is configured.
+- **Both READMEs follow the bundle README format.** A front-matter description,
+  a table of contents with stable anchors, install and configuration under one
+  section, implementation details folded away, an honest Model Experience
+  section, and the limits and maintainer notes the official bundles publish.
 - **The arrows no longer mean two different things.** `←`/`→` move along the rows
   like `↑`/`↓`, and the Recent group is collapsed or expanded with `Enter`, so the
   sideways and vertical arrows now do the same thing wherever the focus is.
@@ -75,10 +86,6 @@
   `incompatible-version` and its sidebar entry vanished, although the code itself
   needed no change.
 
-## 0.1.0
-
-First release.
-
 - Sidebar entry **Run scripts** backed by a `main` panel that scans every Git repository in the current workspace.
 - Monorepos appear as one repository with their packages grouped inside; a script runs in the directory that owns its `package.json`.
 - Per-repository visibility control, remembered per workspace.
@@ -86,3 +93,4 @@ First release.
 - One floating card lists every running script with its preview URL, stop and close controls; finished scripts leave the card automatically and the card can be minimised.
 - Host routes validate the workspace, the package directory, and the script before spawning `<package manager> run <script>`.
 - English and Chinese copy, and a global shortcut (`Cmd/Ctrl+Shift+E`).
+
