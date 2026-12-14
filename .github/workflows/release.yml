@@ -1,13 +1,18 @@
 name: Release
 
 # Publishing is tag-driven: push `v0.1.0` and this workflow publishes that exact
-# version, then makes sure the repository carries the discovery topics.
+# version as a prebuilt tarball on the GitHub release, then makes sure the
+# repository carries the discovery topics. The npm publish step runs only when
+# `NPM_TOKEN` is configured, so a release can be cut without a registry account.
 #
 # Required repository secrets:
-#   NPM_TOKEN - npm Granular Access Token, publish-only for this package.
-#   GH_TOKEN  - token allowed to edit repository administration: a classic PAT
-#               with `public_repo`, or a fine-grained token with
-#               `Administration: write` (the topics API).
+#   NPM_TOKEN - optional. npm Granular Access Token, publish-only for this
+#               package. Without it the release still ships the tarball.
+#   GH_TOKEN  - optional. Token allowed to edit repository administration: a
+#               classic PAT with `public_repo`, or a fine-grained token with
+#               `Administration: write` (the topics API). Without it the release
+#               falls back to the workflow token, which can publish the release
+#               and its assets but cannot edit topics.
 # Neither token is ever written into the repository.
 
 on:
@@ -45,14 +50,33 @@ jobs:
       - name: Verify before publishing
         run: npm run verify
 
+      - name: Pack the prebuilt tarball
+        run: |
+          set -euo pipefail
+          npm pack
+          version="$(node -p "require('./package.json').version")"
+          cp "dsh-run-scripts-${version}.tgz" "dsh-run-scripts.tgz"
+
       - name: Publish to npm
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish --access public --provenance
-
-      - name: Confirm the published version
         run: |
           set -euo pipefail
+          if [ -z "${NODE_AUTH_TOKEN}" ]; then
+            echo "npm publishing skipped: NPM_TOKEN is not configured"
+            exit 0
+          fi
+          npm publish --access public --provenance
+
+      - name: Confirm the published version
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NODE_AUTH_TOKEN}" ]; then
+            echo "registry confirmation skipped: NPM_TOKEN is not configured"
+            exit 0
+          fi
           version="$(node -p "require('./package.json').version")"
           published="$(npm view "dsh-run-scripts@${version}" version)"
           if [ "${published}" != "${version}" ]; then
@@ -61,9 +85,29 @@ jobs:
           fi
           echo "npm now serves dsh-run-scripts@${published}"
 
-      - name: Add discovery topics without dropping existing ones
+      - name: Create or update the GitHub release with both tarballs
         env:
-          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          GH_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          files=("dsh-run-scripts-${version}.tgz" "dsh-run-scripts.tgz")
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" "${files[@]}" --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" "${files[@]}" \
+              --title "${GITHUB_REF_NAME}" \
+              --generate-notes
+          fi
+          echo "release ${GITHUB_REF_NAME} carries ${files[*]}"
+
+      # Topics need repository administration, which the automatic workflow token
+      # does not carry. A missing GH_TOKEN must not fail a release whose tarball
+      # has already been attached.
+      - name: Add discovery topics without dropping existing ones
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
         run: |
           set -euo pipefail
           current="$(gh api "repos/${GITHUB_REPOSITORY}/topics" --jq '.names')"
@@ -74,26 +118,23 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}/topics" --jq '.names' | grep -qx 'dsh-plugin'
           echo "repository topics now include dsh-plugin"
 
-      - name: Create the GitHub release
+      - name: Summary
         env:
-          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -euo pipefail
-          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
-            echo "release ${GITHUB_REF_NAME} already exists"
-          else
-            gh release create "${GITHUB_REF_NAME}" \
-              --title "${GITHUB_REF_NAME}" \
-              --generate-notes
-          fi
-
-      - name: Summary
-        run: |
           version="$(node -p "require('./package.json').version")"
           {
             echo "### Released \`dsh-run-scripts@${version}\`"
             echo
-            echo "- npm: https://www.npmjs.com/package/dsh-run-scripts/v/${version}"
-            echo "- install: \`dsh plugin add dsh-run-scripts\`"
+            echo "- tarball: https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/dsh-run-scripts-${version}.tgz"
+            echo "- latest: https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/dsh-run-scripts.tgz"
+            echo "- install: \`dsh plugin --profile <profile> add https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/dsh-run-scripts.tgz\`"
+            if [ -n "${NPM_TOKEN}" ]; then
+              echo "- npm: https://www.npmjs.com/package/dsh-run-scripts/v/${version}"
+              echo "- npm install: \`dsh plugin add dsh-run-scripts\`"
+            else
+              echo "- npm: skipped, NPM_TOKEN is not configured"
+            fi
             echo "- repository topic \`dsh-plugin\` is set, so topic-based directories can discover it."
           } >> "${GITHUB_STEP_SUMMARY}"
