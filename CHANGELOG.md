@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0
+
+- **Run notifications are possible.** The browser half now provides a read-only
+  `runScripts` client service (version 1): the current run table, a subscription
+  that keeps polling while the page is hidden, and `revealRun` to open one
+  run's log. `dsh-notify-plus` consumes it for success, failure and stop
+  notifications; this package needs no configuration for that.
+- The panel and card are unchanged: the service is additive and is not used by
+  this plugin's own UI.
+
 ## 0.1.0
 
 First release. The bullets are newest first.
@@ -93,4 +103,3 @@ First release. The bullets are newest first.
 - One floating card lists every running script with its preview URL, stop and close controls; finished scripts leave the card automatically and the card can be minimised.
 - Host routes validate the workspace, the package directory, and the script before spawning `<package manager> run <script>`.
 - English and Chinese copy, and a global shortcut (`Cmd/Ctrl+Shift+E`).
-

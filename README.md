@@ -145,6 +145,7 @@ To set the options by hand, patch this plugin's row in your profile's `cordis.pa
   ![The run card: repository, script, detected preview address, restart and close](docs/screenshots/card.png)
 
 - **A failure stays readable.** The panel keeps a banner for a failed script, and **View output** opens that run's tail: stderr toned apart, with the exit code, the status and the command that ran. A running script can be watched the same way.
+- **Optional desktop notifications.** With `dsh-notify-plus` installed and its Script runs switches on, a terminal run raises a system notification: success, failure (with the exit code and, when details are on, the last output line), or stop. Clicking it opens that run's log — or the panel when the run has already been recycled. Install and configure the switches in that plugin; this package needs no extra setting.
 - **Keyboard first, and two surfaces.** All four arrows walk the rows and holding one keeps moving. The sidebar entry opens Run scripts as a page; `Cmd/Ctrl+Shift+R` opens the same view as a dialog over whatever you were doing. Both show the same package and the same search, and the last workspace reopens on the next start.
 
 ### Failure and recovery
@@ -184,6 +185,7 @@ This section explains which half owns which decision and where the observable be
 | [`src/protocol.ts`](src/protocol.ts) | Plain-JSON vocabulary both halves exchange |
 | [`src/client.ts`](src/client.ts) | Browser entry: sidebar page, dialog, card, runtime dictionaries, shortcuts |
 | [`src/client/store.ts`](src/client/store.ts) | One observable store the panel and the card share; the Host stays the source of truth for runs |
+| [`src/client/types.ts`](src/client/types.ts) | Structural service faces, including the read-only `runScripts` feed other client plugins consume |
 | [`src/client/rows.ts`](src/client/rows.ts) | The flat row chain and its movement rules, testable without a DOM |
 | [`src/client/prefs.ts`](src/client/prefs.ts) | Browser-local preferences: last package per workspace, recent commands, card state |
 | [`src/client/styles.ts`](src/client/styles.ts) | One stylesheet over host theme tokens, so light and dark follow the app |

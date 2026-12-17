@@ -145,6 +145,7 @@ dsh plugin --profile <profile> add https://github.com/mentu420/dsh-run-scripts/r
   ![运行卡片：仓库、脚本、识别到的预览地址、重新运行与关闭](docs/screenshots/card.png)
 
 - **报错有地方看。** 面板为失败的脚本保留一条横幅，**查看输出** 打开这次运行的输出尾部：stderr 单独着色，带退出码、状态和实际执行的命令。运行中的脚本也能同样实时看。
+- **可选桌面通知。** 安装 `dsh-notify-plus` 并打开其中的「脚本运行」开关后，脚本进入终态会弹系统通知：成功、失败（带退出码；打开「正文显示详情」时再带最后一行输出）或停止。点击通知打开该次运行的日志，运行已回收时回到面板。插件本身不需要额外配置。
 - **键盘优先，两个入口。** 四个方向键都沿行移动，长按可以连续移动。侧栏条目把运行脚本当页面打开；`Cmd/Ctrl+Shift+R` 把同一个视图当弹窗盖在当前界面上。两边显示同一个包、同一个搜索词，并记住上次的工作区。
 
 ### 失败与恢复
@@ -184,6 +185,7 @@ dsh plugin --profile <profile> add https://github.com/mentu420/dsh-run-scripts/r
 | [`src/protocol.ts`](src/protocol.ts) | 两半交换的纯 JSON 词汇表 |
 | [`src/client.ts`](src/client.ts) | 浏览器入口：侧栏页面、弹窗、卡片、运行时词典、快捷键 |
 | [`src/client/store.ts`](src/client/store.ts) | 面板与卡片共用的一个可观察 store；运行的真值仍在 Host |
+| [`src/client/types.ts`](src/client/types.ts) | 结构化的服务面，含供其它 client 插件消费的只读 `runScripts` 运行表 |
 | [`src/client/rows.ts`](src/client/rows.ts) | 扁平行链与移动规则，不依赖 DOM 即可测试 |
 | [`src/client/prefs.ts`](src/client/prefs.ts) | 浏览器本地偏好：每个工作区上次的包、最近命令、卡片状态 |
 | [`src/client/styles.ts`](src/client/styles.ts) | 一份基于宿主主题 token 的样式表，明暗主题自动跟随 |

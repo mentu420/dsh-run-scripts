@@ -22,7 +22,8 @@ import { RunScriptsLogOverlay } from './client/log.tsx'
 import { store } from './client/store.ts'
 import { installStyles } from './client/styles.ts'
 import type {
-  LayoutServiceLike, LayoutServiceLikeWithInfo, LocaleServiceLike, ShortcutsServiceLike, SlotsServiceLike, Translate,
+  LayoutServiceLike, LayoutServiceLikeWithInfo, LocaleServiceLike, RunScriptsFeed, ShortcutsServiceLike,
+  SlotsServiceLike, Translate,
 } from './client/types.ts'
 
 /** Sidebar entry id; the same id keys the main panel. */
@@ -54,6 +55,32 @@ export function apply(ctx: Context): void {
     store.attach()
     return () => { store.detach() }
   }, 'run-scripts: store')
+
+  // Read-only seam for other client plugins (dsh-notify-plus uses it for run
+  // notifications). A name collision only disables this seam: the panel, the
+  // card and the routes keep working.
+  try {
+    const feed: RunScriptsFeed = {
+      version: 1,
+      getSnapshot: () => store.getFeedSnapshot(),
+      subscribeFeed: listener => store.subscribeFeed(listener),
+      revealRun: (runId) => {
+        if (store.revealRun(runId)) return true
+        // Successes are kept for a minute, failures for fifteen, so a click
+        // after that cannot open a log. Take it to the panel instead.
+        const layout = ctx.get('layout') as LayoutServiceLike | undefined
+        try {
+          layout?.selectPanel(PANEL_ID)
+        } catch {
+          /* navigation is additive */
+        }
+        return false
+      },
+    }
+    ctx.reflect.provide('runScripts', feed)
+  } catch (error) {
+    console.warn('[run-scripts] runScripts service unavailable:', error)
+  }
 
   const slots = ctx.get('slots') as SlotsServiceLike | undefined
   if (slots === undefined) return

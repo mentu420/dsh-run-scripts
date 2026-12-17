@@ -1,6 +1,6 @@
 {
   "name": "dsh-run-scripts",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Run npm scripts across every Git repository in the DeepSeek Harness workspace, with a keyboard-first panel and one floating run card.",
   "type": "module",
   "main": "lib/index.js",

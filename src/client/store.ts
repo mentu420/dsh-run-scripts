@@ -172,16 +172,52 @@ export class RunScriptsStore {
   /** False until the first run table arrived; that answer is a baseline, not a change. */
   private hydrated = false
   private attached = 0
+  /** Outside consumers (another client plugin) that need the table while hidden. */
+  private feedWatchers = 0
   private bootstrapped = false
   private pollTimer: ReturnType<typeof setTimeout> | null = null
 
   /** Current immutable snapshot. */
   readonly getSnapshot = (): StoreState => this.state
 
+  /** The run table as an outside consumer reads it (the `runScripts` service). */
+  readonly getFeedSnapshot = (): { ready: boolean; runs: readonly RunSummary[] } => ({
+    ready: this.state.ready,
+    runs: this.state.runs,
+  })
+
   /** Subscribe to snapshot changes. */
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
     return () => { this.listeners.delete(listener) }
+  }
+
+  /**
+   * Subscribe an outside consumer (another client plugin) to the run table.
+   *
+   * Unlike `subscribe`, this keeps the poll loop alive while the page is
+   * hidden: a notification consumer needs terminal transitions even when the
+   * window is minimized or behind another app, which is exactly when the UI's
+   * visible-only refresh would skip them.
+   * @param listener - called after each snapshot change.
+   * @returns unsubscribe.
+   */
+  readonly subscribeFeed = (listener: () => void): (() => void) => {
+    this.feedWatchers += 1
+    const off = this.subscribe(listener)
+    if (this.feedWatchers === 1) this.schedulePoll(0)
+    let done = false
+    return () => {
+      if (done) return
+      done = true
+      this.feedWatchers = Math.max(0, this.feedWatchers - 1)
+      off()
+      // Stop the loop when neither the UI nor a feed consumer is left.
+      if (this.feedWatchers === 0 && this.attached === 0 && this.pollTimer !== null) {
+        clearTimeout(this.pollTimer)
+        this.pollTimer = null
+      }
+    }
   }
 
   /** Replace part of the snapshot and notify. */
@@ -202,6 +238,8 @@ export class RunScriptsStore {
     this.attached -= 1
     if (this.attached > 0) return
     this.attached = 0
+    // A feed consumer keeps the loop running; its own unsubscribe stops it.
+    if (this.feedWatchers > 0) return
     if (this.pollTimer !== null) clearTimeout(this.pollTimer)
     this.pollTimer = null
   }
@@ -274,8 +312,12 @@ export class RunScriptsStore {
   private schedulePoll(delay: number): void {
     if (this.pollTimer !== null) clearTimeout(this.pollTimer)
     const tick = async (): Promise<void> => {
-      if (this.attached === 0) return
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible') await this.refresh()
+      if (this.attached === 0 && this.feedWatchers === 0) return
+      // The UI alone keeps the cheaper visible-only refresh; an outside feed
+      // consumer needs the table while hidden as well, or a run that ends in
+      // the background would never reach it.
+      const visible = typeof document === 'undefined' || document.visibilityState === 'visible'
+      if (visible || this.feedWatchers > 0) await this.refresh()
       const running = this.state.runs.some(run => run.status === 'running')
       this.schedulePoll(running ? ACTIVE_POLL_MS : IDLE_POLL_MS)
     }
@@ -485,6 +527,18 @@ export class RunScriptsStore {
   openLog(runId: string): void {
     if (this.state.logOpen === runId) return
     this.patch({ logOpen: runId })
+  }
+
+  /**
+   * Open one run's output log for an outside consumer.
+   * @param runId - identity from the feed snapshot.
+   * @returns true when the run is still in the table, so the log has something
+   *   to read; false when it was already recycled.
+   */
+  readonly revealRun = (runId: string): boolean => {
+    if (!this.state.runs.some(run => run.id === runId)) return false
+    this.openLog(runId)
+    return true
   }
 
   /** Hide the log view. */
