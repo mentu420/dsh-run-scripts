@@ -1,5 +1,7 @@
 /** Structural views of the harness services this plugin uses at runtime. */
 
+import type { RunSummary } from '../protocol.ts'
+
 /** Translate function the locale service binds to one namespace. */
 export type Translate = (key: string, params?: Record<string, unknown>) => string
 
@@ -113,4 +115,28 @@ export interface PanelProps extends SlotStandardProps {
 export interface PanelIconProps {
   readonly size?: number
   readonly active?: boolean
+}
+
+/**
+ * What an outside consumer reads from the `runScripts` service.
+ *
+ * `ready` is false until the first `/state` answer arrived; a consumer must
+ * treat the first ready snapshot as a baseline rather than as transitions.
+ */
+export interface RunScriptsFeedSnapshot {
+  readonly ready: boolean
+  readonly runs: readonly RunSummary[]
+}
+
+/**
+ * The client service this package provides for other plugins (version 1).
+ *
+ * It is the seam `dsh-notify-plus` uses for run notifications: no second poll
+ * against the Host route, and the consumer can open the exact run's log.
+ */
+export interface RunScriptsFeed {
+  readonly version: 1
+  getSnapshot(): RunScriptsFeedSnapshot
+  subscribeFeed(listener: () => void): () => void
+  revealRun(runId: string): boolean
 }
