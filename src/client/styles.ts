@@ -174,6 +174,43 @@ export const STYLES = `
 .drs-failure-exit { flex: none; color: var(--dsw-alias-label-tertiary); font-size: 12px; }
 /* The banner is a line of text, so its action keeps the compact height. */
 .drs-failure .drs-btn { height: 26px; padding: 0 8px; font-size: 12px; }
+/* Leftover processes: a warning surface, never an error one — nothing is broken. */
+.drs-orphans {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 0.5px solid var(--dsw-alias-border-secondary);
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-elevated);
+}
+.drs-orphans-head { display: flex; align-items: center; gap: 8px; }
+.drs-orphans-title { flex: 1; min-width: 0; font-size: 13px; font-weight: 500; }
+.drs-orphans-hint {
+  margin: 4px 0 0;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+}
+.drs-orphan-list { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }
+.drs-orphan { display: flex; align-items: center; gap: 8px; }
+.drs-orphan-main { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
+.drs-orphan-name {
+  min-width: 0;
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.drs-orphan-meta {
+  min-width: 0;
+  color: var(--dsw-alias-label-tertiary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.drs-orphan-blocked { color: var(--dsw-alias-label-tertiary); font-size: 11.5px; }
+.drs-orphan-actions { display: flex; flex: none; align-items: center; gap: 8px; }
+.drs-orphans .drs-btn { height: 26px; padding: 0 8px; font-size: 12px; }
 .drs-failure-line {
   margin: 6px 0 0;
   max-height: 96px;

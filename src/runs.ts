@@ -12,10 +12,44 @@ import path from 'node:path'
 import type { RunScriptsConfig } from './config.ts'
 import { LogRing, type LogStream } from './log.ts'
 import { OutputParser } from './preview.ts'
-import type { PackageManager, RunLog, RunStatus, RunSummary } from './protocol.ts'
+import type {
+  PackageManager, ProcIdentity, ProcRow, RunLedgerEntry, RunLog, RunStatus, RunSummary,
+} from './protocol.ts'
 
 /** How long a stop waits for SIGTERM before SIGKILL. */
 const STOP_GRACE_MS = 4000
+
+/** How long an unload waits for a script to cascade its own cleanup. */
+const DISPOSE_GRACE_MS = 2000
+
+/** How often a running script's descendants are written to the ledger. */
+const LEDGER_SNAPSHOT_MS = 3000
+
+/**
+ * The slice of the on-disk ledger this manager writes.
+ *
+ * Declared structurally rather than imported so the supervisor stays usable
+ * without a ledger at all, which is what the unit tests do.
+ */
+export interface LedgerLike {
+  write(entry: RunLedgerEntry): Promise<void>
+}
+
+/** The slice of the process probe the descendant snapshot reads. */
+export interface ProbeLike {
+  table(): Promise<ProcRow[] | null>
+  cwdOf(pid: number): Promise<string | null>
+}
+
+/** What a caller may hand the manager beyond the configuration. */
+export interface RunManagerOptions {
+  /** Persisted record of every launch; absent in tests and on unsupported platforms. */
+  readonly ledger?: LedgerLike
+  /** Process table used to snapshot descendants; absent leaves the ledger root-only. */
+  readonly probe?: ProbeLike
+  /** Identity of this plugin load, so a reload's leftovers are recognisable. */
+  readonly bootId?: string
+}
 
 /** Extra directories searched when the inherited PATH misses a package manager. */
 const FALLBACK_BIN_DIRECTORIES = [
@@ -112,11 +146,23 @@ export interface StartRunRequest {
 /** Mutable supervision state for one run. */
 interface RunRecord {
   readonly dir: string
+  /** Repository and package identity, written to the ledger and echoed by the card. */
+  readonly repoName: string
+  readonly repoRelPath: string
+  readonly packageRelPath: string
+  readonly packageManager: PackageManager
   summary: MutableRunSummary
   child: ChildProcess | null
+  /** Pid of the process this plugin started; the ledger's root identity. */
+  rootPid: number | null
   readonly parser: OutputParser
   /** Retained output tail, served to the log view. */
   readonly log: LogRing
+  /** Descendants seen so far, keyed by pid; the only way to find them after this Host dies. */
+  readonly tracked: Map<number, ProcIdentity>
+  /** Loopback ports the run announced, kept as ledger evidence. */
+  readonly ports: Set<number>
+  ledgerTimer: NodeJS.Timeout | null
   stopRequested: boolean
   killTimer: NodeJS.Timeout | null
   pruneTimer: NodeJS.Timeout | null
@@ -124,6 +170,52 @@ interface RunRecord {
 
 /** Internal view of a run whose fields advance while the child executes. */
 type MutableRunSummary = { -readonly [K in keyof RunSummary]: RunSummary[K] }
+
+/** One child detached from the table, kept only so a signal can still reach its group. */
+interface UnloadTarget {
+  readonly child: ChildProcess
+  readonly pid: number | undefined
+}
+
+/**
+ * Every process below one root, from a flat process table.
+ *
+ * Walks parent links rather than process groups: the whole point of the ledger
+ * is that a script's children may have been spawned detached, in groups this
+ * plugin never led.
+ * @param rows - one process-table snapshot.
+ * @param rootPid - the pid this plugin started.
+ * @returns descendants in table order, root excluded.
+ */
+export function descendantsOf(rows: readonly ProcRow[], rootPid: number): ProcRow[] {
+  const children = new Map<number, ProcRow[]>()
+  for (const row of rows) {
+    const siblings = children.get(row.ppid)
+    if (siblings === undefined) children.set(row.ppid, [row])
+    else siblings.push(row)
+  }
+  const found: ProcRow[] = []
+  const queue = [rootPid]
+  const seen = new Set<number>([rootPid])
+  while (queue.length > 0) {
+    const pid = queue.shift() as number
+    for (const child of children.get(pid) ?? []) {
+      if (seen.has(child.pid)) continue
+      seen.add(child.pid)
+      found.push(child)
+      queue.push(child.pid)
+    }
+  }
+  return found
+}
+
+/** The port of one loopback URL, or `null` when it names none. */
+function portOf(url: string): number | null {
+  const match = /:(\d{1,5})(?:\/|$)/u.exec(url)
+  if (match === null) return null
+  const port = Number(match[1])
+  return Number.isInteger(port) && port > 0 && port <= 65535 ? port : null
+}
 
 /** Why a launch was refused; the route maps each code to its own status. */
 export type SpawnFailureCode = 'busy' | 'missing-binary' | 'failed'
@@ -147,7 +239,16 @@ export class RunManager {
   private sequence = 0
   private disposed = false
 
-  constructor(private readonly config: RunScriptsConfig, private readonly spawnImpl: typeof spawn = spawn) {}
+  /**
+   * @param config - validated plugin configuration.
+   * @param spawnImpl - process launcher, injectable so tests need no real child.
+   * @param options - optional ledger and probe; without them nothing is persisted.
+   */
+  constructor(
+    private readonly config: RunScriptsConfig,
+    private readonly spawnImpl: typeof spawn = spawn,
+    private readonly options: RunManagerOptions = {},
+  ) {}
 
   /** Every run still in memory, running first, then by start time descending. */
   list(): RunSummary[] {
@@ -197,6 +298,17 @@ export class RunManager {
     return total
   }
 
+  /** Pids of every run still executing, so the leftover sweep can protect them. */
+  activePids(): number[] {
+    const pids: number[] = []
+    for (const record of this.runs.values()) {
+      if (record.summary.status !== 'running') continue
+      if (record.rootPid !== null) pids.push(record.rootPid)
+      for (const identity of record.tracked.values()) pids.push(identity.pid)
+    }
+    return pids
+  }
+
   /** The already-running launch of the same package command, when there is one. */
   findActive(dir: string, script: string): RunSummary | undefined {
     for (const record of this.runs.values()) {
@@ -214,6 +326,7 @@ export class RunManager {
    * @throws {SpawnFailure} when the package manager binary or the child cannot start.
    */
   start(request: StartRunRequest): RunSummary {
+    if (this.disposed) throw new SpawnFailure('failed', 'this plugin was unloaded')
     const duplicate = this.findActive(request.dir, request.script)
     if (duplicate !== undefined) return duplicate
     if (this.activeCount >= this.config.maxConcurrentRuns) {
@@ -246,10 +359,18 @@ export class RunManager {
     }
     const record: RunRecord = {
       dir: request.dir,
+      repoName: request.repoName,
+      repoRelPath: request.repoRelPath,
+      packageRelPath: request.packageRelPath,
+      packageManager: request.packageManager,
       summary,
       child: null,
+      rootPid: null,
       parser: new OutputParser(),
       log: new LogRing(this.config.logLines),
+      tracked: new Map(),
+      ports: new Set(),
+      ledgerTimer: null,
       stopRequested: false,
       killTimer: null,
       pruneTimer: null,
@@ -269,6 +390,8 @@ export class RunManager {
       throw new SpawnFailure('failed', error instanceof Error ? error.message : String(error))
     }
     record.child = child
+    record.rootPid = child.pid ?? null
+    this.startLedger(record)
     child.stdout?.setEncoding('utf8')
     child.stderr?.setEncoding('utf8')
     child.stdout?.on('data', (chunk: string) => { this.consume(record, chunk, 'stdout') })
@@ -289,14 +412,18 @@ export class RunManager {
     return { ...summary }
   }
 
-  /** Apply one output chunk to a record. */
+/** Apply one output chunk to a record. */
   private consume(record: RunRecord, chunk: string, stream: LogStream): void {
     const lines = record.parser.push(chunk, stream)
     for (const line of lines) record.log.push(stream, line)
     const last = lines[lines.length - 1]
     if (last !== undefined) record.summary.lastLine = last
     record.summary.outputLines = record.log.total
-    if (record.parser.previewUrl !== null) record.summary.previewUrl = record.parser.previewUrl
+    if (record.parser.previewUrl !== null) {
+      record.summary.previewUrl = record.parser.previewUrl
+      const port = portOf(record.parser.previewUrl)
+      if (port !== null) record.ports.add(port)
+    }
   }
 
   /** Mark a run terminal and schedule its removal. */
@@ -306,6 +433,8 @@ export class RunManager {
     record.summary.exitCode = code
     record.summary.endedAt = Date.now()
     record.child = null
+    this.stopLedger(record)
+    void this.persist(record)
     // The direct child exiting does not mean the process group is empty: a
     // script that traps SIGTERM leaves its own children running, and only the
     // escalation timer can still reach them. It is kept for a stop request.
@@ -430,38 +559,185 @@ export class RunManager {
     return stopped
   }
 
-  /** Stop and forget every run; called when the plugin unloads. */
-  dispose(): void {
-    if (this.disposed) return
-    this.disposed = true
+  /**
+   * Start the descendant snapshot loop.
+   *
+   * A script that spawns its workers `detached` puts them outside this run's
+   * process group, so the ledger records them while they are still reachable
+   * from the root. Nothing is written without a ledger.
+   */
+  private startLedger(record: RunRecord): void {
+    if (this.options.ledger === undefined) return
+    void this.persist(record)
+    if (this.options.probe === undefined) return
+    const tick = (): void => { void this.snapshot(record) }
+    const timer = setInterval(tick, LEDGER_SNAPSHOT_MS)
+    timer.unref?.()
+    record.ledgerTimer = timer
+  }
+
+  /** Stop the snapshot loop for one run. */
+  private stopLedger(record: RunRecord): void {
+    if (record.ledgerTimer === null) return
+    clearInterval(record.ledgerTimer)
+    record.ledgerTimer = null
+  }
+
+  /** Read the process table once and fold any new descendants into the record. */
+  private async snapshot(record: RunRecord): Promise<void> {
+    const probe = this.options.probe
+    const root = record.rootPid
+    if (probe === undefined || root === null) return
+    if (record.summary.status !== 'running') return
+    let rows: ProcRow[] | null
+    try {
+      rows = await probe.table()
+    } catch {
+      return
+    }
+    if (rows === null) return
+    let changed = false
+    for (const row of descendantsOf(rows, root)) {
+      if (record.tracked.has(row.pid)) continue
+      let cwd: string | null = null
+      try {
+        cwd = await probe.cwdOf(row.pid)
+      } catch {
+        cwd = null
+      }
+      record.tracked.set(row.pid, { pid: row.pid, pgid: row.pgid, command: row.command, cwd })
+      changed = true
+    }
+    if (changed) await this.persist(record)
+  }
+
+  /** Write one run's current identity to the ledger, ignoring storage failures. */
+  private async persist(record: RunRecord): Promise<void> {
+    const ledger = this.options.ledger
+    if (ledger === undefined) return
+    const entry: RunLedgerEntry = {
+      version: 1,
+      id: record.summary.id,
+      bootId: this.options.bootId ?? '',
+      hostPid: process.pid,
+      dir: record.dir,
+      repoName: record.repoName,
+      repoRelPath: record.repoRelPath,
+      packageRelPath: record.packageRelPath,
+      script: record.summary.script,
+      packageManager: record.packageManager,
+      startedAt: record.summary.startedAt,
+      endedAt: record.summary.endedAt,
+      root: {
+        pid: record.rootPid ?? 0,
+        pgid: record.rootPid,
+        command: `${record.packageManager} run ${record.summary.script}`,
+        cwd: record.dir,
+      },
+      tracked: [...record.tracked.values()],
+      ports: [...record.ports],
+      updatedAt: Date.now(),
+      dismissedAt: null,
+    }
+    try {
+      await ledger.write(entry)
+    } catch {
+      /* a ledger that cannot be written must not fail the run itself */
+    }
+  }
+
+  /** Signal every run without waiting, for the process exit path. */
+  disposeSync(): void {
+    for (const record of this.collectForUnload()) this.signalGroup(record, 'SIGTERM')
+  }
+
+  /**
+   * Stop and forget every run, giving a script time to cascade its own cleanup.
+   *
+   * A plain `SIGKILL` here is what used to strand the children of a script that
+   * spawns them detached: the script's own trap never ran, so its grandchildren
+   * survived in process groups this plugin does not own. Sending `SIGTERM`
+   * first, and only escalating for what is still alive, keeps that cascade.
+   * @returns nothing; the table is already empty when this resolves.
+   */
+  async dispose(): Promise<void> {
+    const children = this.collectForUnload()
+    if (children.length === 0) return
+    for (const record of children) this.signalGroup(record, 'SIGTERM')
+    const pids = children.map(record => record.pid).filter((pid): pid is number => pid !== undefined)
+    await this.waitGone(pids, DISPOSE_GRACE_MS)
+    for (const record of children) this.signalGroup(record, 'SIGKILL')
+  }
+
+  /** One run's child, keeping the pid the signals need after the table is gone. */
+  private collectForUnload(): UnloadTarget[] {
+    const targets: UnloadTarget[] = []
     for (const record of [...this.runs.values()]) {
       if (record.pruneTimer !== null) clearTimeout(record.pruneTimer)
       if (record.killTimer !== null) clearTimeout(record.killTimer)
+      this.stopLedger(record)
+      record.pruneTimer = null
+      record.killTimer = null
       const child = record.child
+      const pid = child?.pid
       if (child === null) continue
-      const pid = child.pid
-      if (process.platform === 'win32') {
-        if (pid !== undefined) {
-          try {
-            this.spawnImpl('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
-              .once('error', () => {})
-          } catch {
-            /* nothing left to do */
-          }
-        }
-        continue
-      }
-      if (pid === undefined) continue
-      try {
-        process.kill(-pid, 'SIGKILL')
-      } catch {
-        try {
-          child.kill('SIGKILL')
-        } catch {
-          /* already gone */
-        }
-      }
+      targets.push({ child, pid })
+      record.child = null
     }
     this.runs.clear()
+    this.disposed = true
+    return targets
+  }
+
+  /** Signal one unloaded run's group, falling back to the child itself. */
+  private signalGroup(target: UnloadTarget, signal: NodeJS.Signals): void {
+    const { child, pid } = target
+    if (pid === undefined) return
+    if (process.platform === 'win32') {
+      if (signal !== 'SIGKILL') return
+      try {
+        this.spawnImpl('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
+          .once('error', () => {})
+      } catch {
+        /* nothing left to do */
+      }
+      return
+    }
+    const alive = (): boolean => {
+      try {
+        process.kill(pid, 0)
+        return true
+      } catch {
+        return false
+      }
+    }
+    if (!alive()) return
+    try {
+      process.kill(-pid, signal)
+    } catch {
+      try {
+        child.kill(signal)
+      } catch {
+        /* already gone */
+      }
+    }
+  }
+
+  /** Wait until every pid is gone, or the deadline passes. */
+  private async waitGone(pids: readonly number[], timeoutMs: number): Promise<void> {
+    if (pids.length === 0) return
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      const anythingLeft = pids.some((pid) => {
+        try {
+          process.kill(pid, 0)
+          return true
+        } catch {
+          return false
+        }
+      })
+      if (!anythingLeft) return
+      await new Promise<void>((resolve) => { setTimeout(resolve, 100) })
+    }
   }
 }

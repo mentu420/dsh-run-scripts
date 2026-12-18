@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+- **Unloading a plugin no longer strands a script's children.** A script that
+  spawns its workers `detached` puts them in process groups this plugin never
+  led, so the old unconditional `SIGKILL` on unload killed the script before its
+  own SIGTERM handler could cascade, and the grandchildren survived. Unload now
+  sends `SIGTERM`, waits up to two seconds, and only then escalates. The process
+  `exit` path sends `SIGTERM` alone, because it cannot wait and a signal is what
+  lets the script clean up after the Host is gone.
+- **Leftover processes can be found and reclaimed.** Each launch is recorded in
+  a small ledger under `~/.dsh/cache/dsh-run-scripts/runs`, and while it runs its
+  descendants are snapshotted every three seconds — including the ones that left
+  this plugin's process group. On the next load the panel lists what a previous
+  session left behind, with the pids, the ports it announced and how long ago it
+  started.
+- **Reaping is manual by default.** `orphanPolicy` is `notify`: nothing is killed
+  unless the user asks for that one entry. A record whose Host process is still
+  alive is never listed at all, so a test environment and a production one can
+  run side by side. Every process is verified against its recorded command line
+  and directory immediately before the signal, because a pid can be reused.
+- New configuration: `orphanPolicy` (`off` | `notify` | `reap`),
+  `orphanGraceMs`, `orphanRetentionHours`.
+
 ## 0.2.0
 
 - **Run notifications are possible.** The browser half now provides a read-only

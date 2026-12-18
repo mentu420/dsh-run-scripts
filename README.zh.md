@@ -119,6 +119,9 @@ dsh plugin --profile <profile> add https://github.com/mentu420/dsh-run-scripts/r
 | `retainFinishedSeconds` | `60` | 已结束运行在内存中保留多久。 |
 | `retainFailedSeconds` | `900` | 失败的运行在内存中保留多久，其输出随之可查。 |
 | `logLines` | `400` | 每个运行保留的输出行数上限（另受 256 KiB 字节上限约束）。 |
+| `orphanPolicy` | `notify` | `off`、`notify` 或 `reap`；上一次会话留下的进程如何处理。 |
+| `orphanGraceMs` | `2000` | 回收残留进程时 `SIGTERM` 之后等多久才升级为 `SIGKILL`。 |
+| `orphanRetentionHours` | `72` | 运行账本保留多久，用于残留进程识别。 |
 | `shortcutPanel` | `primary+shift+KeyR` | 从任何位置打开运行脚本弹窗的快捷键。 |
 | `shortcutWorkspace` | `primary+shift+KeyE` | 视图打开时聚焦工作区选择器的快捷键。 |
 | `shortcutRepo` | `primary+shift+KeyK` | 视图打开时聚焦存储库选择器的快捷键。 |
@@ -236,7 +239,8 @@ dsh plugin --profile <profile> add https://github.com/mentu420/dsh-run-scripts/r
 - **不支持交互式脚本** —— 子进程没有 stdin 也没有 TTY，需要输入的命令、全屏工具都不适用。长时间运行的服务可以：从卡片停止或重新运行。
 - **只枚举 `package.json` 脚本** —— `just`、`make`、`turbo` 流水线等不会被列出。
 - **只在已注册工作区内操作** —— 扫描根必须是 Host 已注册的工作区，脚本目录必须在其内部。
-- **Host 不持久化** —— 运行记录只在内存中，重启 DSH 后卡片清空。最近运行、上次工作区与上次选中的包保存在浏览器 `localStorage`。
+- **运行表只在内存中** —— 重启 DSH 后卡片清空。唯一落盘的是 `~/.dsh/cache/dsh-run-scripts/runs` 下的运行账本，它的唯一用途是让上一次会话留下的进程能被认出来。最近运行、上次工作区与上次选中的包保存在浏览器 `localStorage`。
+- **残留识别依赖账本** —— 如果 Host 在写出账本之前就被杀掉，它留下的进程无法被找到。把 `orphanPolicy` 设为 `off` 可以让插件完全不读写账本。
 - **输出只在内存里** —— 每个运行最多保留最后 `logLines` 行、256 KiB；更早的行被丢弃时日志会说明，重启 DSH 后所有输出清空。
 - **预览地址是启发式识别** —— 只识别进程输出的回环地址（`localhost`、`127.0.0.1`、`[::1]`、`0.0.0.0`）。
 - **Linux 浏览器没有默认快捷键** —— 宿主对 Linux Web 只放行固定的几种组合，四个快捷键在该平台默认都不绑定；需要在 **设置** → **快捷键** 里自行绑定。

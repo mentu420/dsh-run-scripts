@@ -122,6 +122,136 @@ export interface WorkspaceOption {
   readonly path: string
 }
 
+/**
+ * Identity of one OS process.
+ *
+ * A pid alone is not an identity: macOS reuses pids, so recognising a process a
+ * previous Host left behind needs the command line and the directory it runs in
+ * as well.
+ */
+export interface ProcIdentity {
+  readonly pid: number
+  readonly pgid: number | null
+  readonly command: string
+  readonly cwd: string | null
+}
+
+/** One row of the Host's process table. */
+export interface ProcRow {
+  readonly pid: number
+  readonly ppid: number
+  readonly pgid: number | null
+  readonly command: string
+}
+
+/**
+ * One run as it is written to the on-disk ledger.
+ *
+ * `tracked` is the point of the record: a script that spawns its children
+ * detached puts them in process groups this plugin never owned, so the only way
+ * to find them again after the Host dies is to have written them down first.
+ */
+export interface RunLedgerEntry {
+  /** Record format; a reader drops anything it does not recognise. */
+  readonly version: 1
+  /** Run identity, also the ledger file's name. */
+  readonly id: string
+  /** One per plugin load, so a reload's leftovers are distinguishable. */
+  readonly bootId: string
+  /** Host process that launched the run. */
+  readonly hostPid: number
+  readonly dir: string
+  readonly repoName: string
+  readonly repoRelPath: string
+  readonly packageRelPath: string
+  readonly script: string
+  readonly packageManager: PackageManager
+  readonly startedAt: number
+  readonly endedAt: number | null
+  /** The process the plugin itself started, and the group it leads. */
+  readonly root: ProcIdentity
+  /** Descendants seen while the run was alive, including detached grandchildren. */
+  readonly tracked: readonly ProcIdentity[]
+  /** Loopback ports the run announced, kept as evidence rather than a target. */
+  readonly ports: readonly number[]
+  readonly updatedAt: number
+  /** Set when the user hid this entry; it stays hidden on later launches. */
+  readonly dismissedAt: number | null
+}
+
+/**
+ * How one ledger record relates to the Host reading it.
+ *
+ * A record whose Host is still running is never an orphan — two Harness windows
+ * can hold a test and a production server at the same time, and reaping one from
+ * the other would be data loss.
+ */
+export type OrphanState = 'orphan' | 'reload-leftover' | 'stale'
+
+/** One candidate process of a leftover run, with the evidence it is the same one. */
+export interface OrphanPid {
+  readonly pid: number
+  readonly pgid: number | null
+  readonly command: string
+  readonly cwd: string | null
+  readonly alive: boolean
+  /** The live process matched the command and directory the ledger recorded. */
+  readonly verified: boolean
+}
+
+/** One leftover run, as the panel lists it. */
+export interface OrphanSummary {
+  readonly id: string
+  readonly state: OrphanState
+  /** True only when every listed pid is still the process the ledger recorded. */
+  readonly verified: boolean
+  readonly repoName: string
+  readonly repoRelPath: string
+  readonly packageRelPath: string
+  readonly script: string
+  readonly dir: string
+  readonly startedAt: number
+  readonly endedAt: number | null
+  readonly hostPid: number
+  readonly hostAlive: boolean
+  /** Loopback ports the run announced while it lived; evidence, not a target. */
+  readonly ports: readonly number[]
+  readonly pids: readonly OrphanPid[]
+  /** Why this entry cannot be reaped, when it cannot. */
+  readonly blocked: string | null
+}
+
+/** One listener found on a configured port; listed, never reaped from here. */
+export interface PortAdvisory {
+  readonly pid: number
+  readonly port: number
+  readonly command: string
+  readonly cwd: string | null
+}
+
+/** `GET /orphans` payload. */
+export interface OrphanList {
+  readonly orphans: readonly OrphanSummary[]
+  readonly advisories: readonly PortAdvisory[]
+}
+
+/** Result of reaping one leftover run. */
+export type ReapOutcome =
+  | {
+    readonly id: string
+    readonly ok: true
+    /** Pids that received SIGTERM. */
+    readonly signalled: readonly number[]
+    /** Pids that were still alive after the grace period and got SIGKILL. */
+    readonly killed: readonly number[]
+  }
+  | {
+    readonly id: string
+    readonly ok: false
+    readonly code: 'orphan-not-found' | 'orphan-refused'
+    readonly message: string
+  }
+
 /** One option's live value and whether this profile can write it. */
 export interface ConfigSnapshot {
   readonly values: Record<string, JsonConfigValue>
@@ -158,6 +288,9 @@ export type RouteErrorCode =
   | 'scan-failed'
   | 'spawn-failed'
   | 'config-failed'
+  | 'orphans-unavailable'
+  | 'orphan-not-found'
+  | 'orphan-refused'
 
 /** Successful route envelope. */
 export interface RouteOk<T> {

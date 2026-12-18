@@ -14,6 +14,14 @@ export const DEFAULT_SHORTCUTS = {
 /** The configuration key holding each shortcut. */
 export const SHORTCUT_KEYS = ['shortcutPanel', 'shortcutWorkspace', 'shortcutRepo', 'shortcutSearch'] as const
 
+/**
+ * What a Host does about processes a previous Host left running.
+ *
+ * `notify` is the default on purpose: reaping is destructive, and the same
+ * machine may legitimately hold a test environment and a production one.
+ */
+export type OrphanPolicy = 'off' | 'notify' | 'reap'
+
 /** Normalized configuration the Host code reads. */
 export interface RunScriptsConfig {
   /** Depth of the package.json walk inside one repository. */
@@ -42,6 +50,12 @@ export interface RunScriptsConfig {
   retainFailedSeconds: number
   /** Most output lines retained per run, for the log view. */
   logLines: number
+  /** What to do with processes a previous Host left running. */
+  orphanPolicy: OrphanPolicy
+  /** How long a reaped process group gets after SIGTERM before SIGKILL. */
+  orphanGraceMs: number
+  /** How long a ledger record is kept before the sweep forgets it. */
+  orphanRetentionHours: number
   /** Chord that opens the panel from anywhere. */
   shortcutPanel: string
   /** Chord that focuses the workspace picker while the panel is open. */
@@ -79,6 +93,12 @@ export const Config: Schema<RunScriptsConfig> = Schema.object({
     .description('How long a failed run and its output stay readable.'),
   logLines: Schema.natural().min(1).max(2000).default(400)
     .description('Most output lines kept per run for the log view.'),
+  orphanPolicy: Schema.union(['off', 'notify', 'reap'] as const).default('notify')
+    .description('What to do with processes a previous Host left running: ignore them, list them, or reap verified ones.'),
+  orphanGraceMs: Schema.natural().min(200).max(30000).default(2000)
+    .description('How long a leftover process gets after SIGTERM before it is killed.'),
+  orphanRetentionHours: Schema.natural().min(1).max(720).default(72)
+    .description('How long the on-disk run ledger is kept for leftover detection.'),
   shortcutPanel: Schema.string().default(DEFAULT_SHORTCUTS.panel)
     .description('Chord that opens the panel from anywhere, e.g. primary+shift+KeyR.'),
   shortcutWorkspace: Schema.string().default(DEFAULT_SHORTCUTS.workspace)
@@ -110,6 +130,9 @@ export const CONFIG_FIELDS: Readonly<Record<keyof RunScriptsConfig, FieldSpec>> 
   retainFinishedSeconds: { kind: 'int', min: 0, max: 3600 },
   retainFailedSeconds: { kind: 'int', min: 1, max: 86400 },
   logLines: { kind: 'int', min: 1, max: 2000 },
+  orphanPolicy: { kind: 'enum', values: ['off', 'notify', 'reap'] },
+  orphanGraceMs: { kind: 'int', min: 200, max: 30000 },
+  orphanRetentionHours: { kind: 'int', min: 1, max: 720 },
   shortcutPanel: { kind: 'chord' },
   shortcutWorkspace: { kind: 'chord' },
   shortcutRepo: { kind: 'chord' },

@@ -104,7 +104,7 @@ describe('registerRoutes', { skip: !hasNpm }, () => {
 
   test('registers every route under one prefix', () => {
     const paths = [...routes.keys()].sort()
-    assert.equal(paths.length, 9)
+    assert.equal(paths.length, 12)
     for (const route of paths) assert.match(route, /^\/api\/plugins\/dsh-run-scripts\//u)
   })
 
@@ -387,5 +387,92 @@ describe('state shortcuts', { skip: !hasNpm }, () => {
       repo: 'primary+shift+KeyK',
       search: 'primary+shift+KeyF',
     })
+  })
+})
+
+describe('leftover-process routes', () => {
+  let root = ''
+  let routes: Map<string, CapturedRoute>
+  let runs: RunManager
+  let reaped: readonly string[] | null
+
+  before(async () => {
+    root = await realpath(await tempDirectory())
+    const captured = captureFetch()
+    routes = captured.routes
+    runs = new RunManager(testConfig())
+    reaped = null
+    registerRoutes({
+      config: testConfig(),
+      runs,
+      workspaces: () => [{ id: 'w1', title: 'Workspace', path: root }],
+      fetch: captured.fetch,
+      orphans: {
+        async list() {
+          return { orphans: [], advisories: [] }
+        },
+        async reap(ids) {
+          reaped = ids
+          return ids.map(id => ({ id, ok: true as const, signalled: [901], killed: [] }))
+        },
+        async dismiss(id) {
+          return id === 'run-a'
+        },
+      },
+    })
+  })
+
+  after(async () => {
+    await runs.dispose()
+    await removeDirectory(root)
+  })
+
+  test('answers an empty sweep', async () => {
+    const { status, body } = await call(routes, '/orphans', undefined, 'GET')
+    assert.equal(status, 200)
+    const envelope = body as { ok: true; value: { orphans: unknown[]; advisories: unknown[] } }
+    assert.deepEqual(envelope.value, { orphans: [], advisories: [] })
+  })
+
+  test('reaps only the ids it was given', async () => {
+    const { status, body } = await call(routes, '/orphans/reap', { ids: ['run-a'] })
+    assert.equal(status, 200)
+    assert.deepEqual(reaped, ['run-a'])
+    const envelope = body as { ok: true; value: { outcomes: { id: string; signalled: number[] }[] } }
+    assert.deepEqual(envelope.value.outcomes[0]?.signalled, [901])
+  })
+
+  test('refuses a reap body that names no run', async () => {
+    const { status } = await call(routes, '/orphans/reap', { ids: [] })
+    assert.equal(status, 400)
+  })
+
+  test('refuses pids in place of run ids', async () => {
+    const { status } = await call(routes, '/orphans/reap', { ids: [901] })
+    assert.equal(status, 400)
+  })
+
+  test('dismisses a known record and refuses an unknown one', async () => {
+    assert.equal((await call(routes, '/orphans/dismiss', { id: 'run-a' })).status, 200)
+    assert.equal((await call(routes, '/orphans/dismiss', { id: 'run-z' })).status, 404)
+  })
+})
+
+describe('leftover routes without a sweep', () => {
+  test('answers 501 instead of pretending the list is empty', async () => {
+    const captured = captureFetch()
+    const runs = new RunManager(testConfig())
+    try {
+      registerRoutes({
+        config: testConfig(),
+        runs,
+        workspaces: () => [],
+        fetch: captured.fetch,
+      })
+      const { status } = await call(captured.routes, '/orphans', undefined, 'GET')
+      assert.equal(status, 501)
+    } finally {
+      await runs.dispose()
+    }
   })
 })

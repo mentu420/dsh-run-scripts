@@ -2,8 +2,9 @@
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { after, before, describe, test } from 'node:test'
-import { resolveBinary, RunManager, SpawnFailure } from '../src/runs.ts'
+import { descendantsOf, resolveBinary, RunManager, SpawnFailure } from '../src/runs.ts'
 import type { StartRunRequest } from '../src/runs.ts'
+import type { ProcRow } from '../src/protocol.ts'
 import { removeDirectory, tempDirectory, testConfig, waitFor, writeManifest } from './helpers.ts'
 
 /** Whether the local machine can run `npm run` at all. */
@@ -29,6 +30,22 @@ describe('resolveBinary', () => {
     const resolved = resolveBinary('npm', process.env.PATH)
     assert.ok(resolved !== null)
     assert.ok(path.isAbsolute(resolved))
+  })
+})
+
+describe('descendantsOf', () => {
+  const row = (pid: number, ppid: number): ProcRow => ({ pid, ppid, pgid: pid, command: `p${String(pid)}` })
+
+  test('walks parent links, including children that left their group', () => {
+    // A script that spawns detached workers: 900 is the child this plugin
+    // started, 901 and 902 lead their own groups, 903 hangs off 901.
+    const rows = [row(900, 500), row(901, 900), row(902, 900), row(903, 901), row(500, 1)]
+    assert.deepEqual(descendantsOf(rows, 900).map(entry => entry.pid), [901, 902, 903])
+  })
+
+  test('stops at a cycle instead of looping', () => {
+    const rows = [row(900, 901), row(901, 900)]
+    assert.deepEqual(descendantsOf(rows, 900).map(entry => entry.pid), [901])
   })
 })
 
@@ -284,5 +301,48 @@ describe('RunManager', { skip: !hasNpm }, () => {
     } finally {
       brief.dispose()
     }
+  })
+})
+describe('RunManager unload', { skip: !hasNpm }, () => {
+  let root = ''
+
+  before(async () => {
+    root = await tempDirectory()
+  })
+
+  after(async () => {
+    await removeDirectory(root)
+  })
+
+  test('unload terminates first and only kills after the grace period', async () => {
+    const manager = new RunManager(testConfig())
+    const calls: string[] = []
+    const originalKill = process.kill
+    // The children are detached, so the group signal is the only way to reach
+    // them; capturing both kinds is what proves the order.
+    process.kill = ((pid: number, signal?: NodeJS.Signals | number) => {
+      calls.push(String(signal))
+      return originalKill.call(process, pid, signal as NodeJS.Signals)
+    }) as typeof process.kill
+    try {
+      await writeManifest(root, 'unload-order', {
+        stuck: 'node -e "process.on(\'SIGTERM\', () => {}); setInterval(() => {}, 1000)"',
+      })
+      manager.start(request(path.join(root, 'unload-order'), 'stuck'))
+      await new Promise<void>(resolve => { setTimeout(resolve, 300) })
+      await manager.dispose()
+    } finally {
+      process.kill = originalKill
+    }
+    const term = calls.indexOf('SIGTERM')
+    const kill = calls.indexOf('SIGKILL')
+    assert.notEqual(term, -1, 'the group was terminated first')
+    assert.ok(kill > term, `SIGKILL must follow SIGTERM, got ${calls.join(',')}`)
+  })
+
+  test('unload stops accepting new runs', async () => {
+    const manager = new RunManager(testConfig())
+    await manager.dispose()
+    assert.throws(() => manager.start(request(path.join(root, 'unload-order'), 'stuck')), SpawnFailure)
   })
 })
