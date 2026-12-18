@@ -10,9 +10,10 @@
 import { realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { validateConfigPatch, type RunScriptsConfig } from './config.ts'
+import type { OrphanServiceLike } from './orphans.ts'
 import type {
-  ConfigSnapshot, JsonConfigValue, RouteErr, RouteErrorCode, RouteResult, RunSummary,
-  ScanResult, StateSnapshot, WorkspaceOption,
+  ConfigSnapshot, JsonConfigValue, OrphanList, ReapOutcome, RouteErr, RouteErrorCode, RouteResult,
+  RunSummary, ScanResult, StateSnapshot, WorkspaceOption,
 } from './protocol.ts'
 import { PKG_VERSION, ROUTE_PREFIX } from './route.ts'
 import { RunManager, SpawnFailure } from './runs.ts'
@@ -20,6 +21,9 @@ import { inspectPackage, scanWorkspace } from './scan.ts'
 
 /** Largest request body accepted, in bytes. */
 const MAX_BODY_BYTES = 64 * 1024
+
+/** Most leftover runs one reap request may name. */
+const MAX_REAP_IDS = 32
 
 /** One registered workspace, as the Host registry reports it. */
 export interface WorkspaceInfo {
@@ -50,6 +54,11 @@ export interface RouteDeps {
    * browser half renders as a read-only form.
    */
   readonly saveConfig?: (patch: Partial<RunScriptsConfig>) => Promise<void>
+  /**
+   * Leftover-process sweep. Absent when the Host could not build one, which the
+   * panel renders as "not tracked" instead of an empty list.
+   */
+  readonly orphans?: OrphanServiceLike
 }
 
 /** Answer JSON with one envelope. */
@@ -279,6 +288,65 @@ export function registerRoutes(deps: RouteDeps): () => Promise<void> {
     return ok({ stopped })
   }
 
+  /** List what a previous Host left running, plus any listener on the ports it announced. */
+  const listOrphans = async (): Promise<Response> => {
+    if (deps.orphans === undefined) {
+      return fail(501, 'orphans-unavailable', 'this Host does not track leftover processes')
+    }
+    let list: OrphanList
+    try {
+      list = await deps.orphans.list()
+    } catch (error) {
+      return fail(500, 'orphans-unavailable', error instanceof Error ? error.message : String(error))
+    }
+    return ok(list)
+  }
+
+  /**
+   * Reap leftover runs by ledger identity.
+   *
+   * Only ids are accepted: a pid from the browser would be a pid this Host never
+   * verified, which is the one thing this route must never act on.
+   */
+  const reapOrphans = async (request: Request): Promise<Response> => {
+    const body = await readJsonBody(request)
+    if (body === undefined) return fail(400, 'bad-request', 'expected a JSON body')
+    const raw = body.ids
+    if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_REAP_IDS) {
+      return fail(400, 'bad-request', `body.ids must list 1 to ${String(MAX_REAP_IDS)} leftover runs`)
+    }
+    if (raw.some(id => typeof id !== 'string' || id === '')) {
+      return fail(400, 'bad-request', 'every id in body.ids must be a run id')
+    }
+    if (deps.orphans === undefined) {
+      return fail(501, 'orphans-unavailable', 'this Host does not track leftover processes')
+    }
+    try {
+      const outcomes: ReapOutcome[] = await deps.orphans.reap(raw as string[])
+      return ok({ outcomes })
+    } catch (error) {
+      return fail(500, 'orphans-unavailable', error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  /** Hide one leftover run from later sweeps. */
+  const dismissOrphan = async (request: Request): Promise<Response> => {
+    const body = await readJsonBody(request)
+    if (body === undefined) return fail(400, 'bad-request', 'expected a JSON body')
+    if (typeof body.id !== 'string' || body.id === '') return fail(400, 'bad-request', 'body.id is required')
+    if (deps.orphans === undefined) {
+      return fail(501, 'orphans-unavailable', 'this Host does not track leftover processes')
+    }
+    let dismissed: boolean
+    try {
+      dismissed = await deps.orphans.dismiss(body.id)
+    } catch (error) {
+      return fail(500, 'orphans-unavailable', error instanceof Error ? error.message : String(error))
+    }
+    if (!dismissed) return fail(404, 'orphan-not-found', 'no record of that run remains')
+    return ok({ dismissed: true as const })
+  }
+
   /** Report the live configuration and whether it can be written. */
   const readConfig = async (): Promise<Response> => {
     const values: Record<string, JsonConfigValue> = {}
@@ -316,6 +384,9 @@ export function registerRoutes(deps: RouteDeps): () => Promise<void> {
     deps.fetch.register({ path: `${ROUTE_PREFIX}/runs/close`, methods: ['POST'], ...options, fetch: close }),
     deps.fetch.register({ path: `${ROUTE_PREFIX}/runs/close-all`, methods: ['POST'], ...options, fetch: closeAll }),
     deps.fetch.register({ path: `${ROUTE_PREFIX}/runs/log`, methods: ['POST'], ...options, fetch: readLog }),
+    deps.fetch.register({ path: `${ROUTE_PREFIX}/orphans`, methods: ['GET'], ...options, fetch: listOrphans }),
+    deps.fetch.register({ path: `${ROUTE_PREFIX}/orphans/reap`, methods: ['POST'], ...options, fetch: reapOrphans }),
+    deps.fetch.register({ path: `${ROUTE_PREFIX}/orphans/dismiss`, methods: ['POST'], ...options, fetch: dismissOrphan }),
     deps.fetch.register({ path: `${ROUTE_PREFIX}/config`, methods: ['GET'], ...options, fetch: readConfig }),
     deps.fetch.register({ path: `${ROUTE_PREFIX}/config/save`, methods: ['POST'], ...options, fetch: writeConfig }),
   ]

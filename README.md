@@ -119,6 +119,9 @@ When the profile cannot write configuration (no config editor, or no owning Load
 | `retainFinishedSeconds` | `60` | How long a finished run stays visible before it is dropped. |
 | `retainFailedSeconds` | `900` | How long a failed run stays in memory, so its output remains readable. |
 | `logLines` | `400` | Most output lines kept per run for the log view, also bounded by 256 KiB. |
+| `orphanPolicy` | `notify` | `off`, `notify` or `reap`; what to do about processes a previous Host left running. |
+| `orphanGraceMs` | `2000` | How long a reclaimed leftover gets after `SIGTERM` before `SIGKILL`. |
+| `orphanRetentionHours` | `72` | How long the on-disk run ledger is kept for leftover detection. |
 | `shortcutPanel` | `primary+shift+KeyR` | Chord that opens the Run scripts dialog from anywhere. |
 | `shortcutWorkspace` | `primary+shift+KeyE` | Chord that focuses the workspace picker while a surface is open. |
 | `shortcutRepo` | `primary+shift+KeyK` | Chord that focuses the repository picker while a surface is open. |
@@ -236,7 +239,8 @@ These limits define when the bundle is a poor fit or needs care. They are curren
 - **No interactive scripts** — the child gets no stdin and no TTY, so prompts and full-screen tools do not work. Long-running servers do: stop or restart them from the card.
 - **Only `package.json` scripts** — task runners such as `just`, `make`, or `turbo` pipelines are not enumerated.
 - **Only registered workspaces** — a scan root must be a workspace the Host already knows, and a script must live inside it.
-- **Nothing is persisted on the Host** — runs live in memory, so restarting DSH clears the card. Recent commands, the last workspace and the last package live in the browser's `localStorage`.
+- **The run table lives in memory** — restarting DSH clears the card. The only thing written to disk is a run ledger in `~/.dsh/cache/dsh-run-scripts/runs`, and only so that processes a previous session left running can be recognised. Recent commands, the last workspace and the last package live in the browser's `localStorage`.
+- **Leftover detection needs the ledger** — a process left by a Host that died before it ever wrote a record is not found. Set `orphanPolicy` to `off` to keep the plugin from reading or writing the ledger at all.
 - **Output lives in memory only** — each run keeps its last `logLines` lines, up to 256 KiB; when earlier lines are dropped the log says so, and restarting DSH clears all output.
 - **Preview detection is heuristic** — only a loopback URL printed by the process is picked up (`localhost`, `127.0.0.1`, `[::1]`, `0.0.0.0`).
 - **Linux browsers have no default shortcut** — the Web allowlist for Linux admits only a fixed set of chords, so none of the four shortcuts is bound there by default; bind them yourself in **Settings** → **Shortcuts**.

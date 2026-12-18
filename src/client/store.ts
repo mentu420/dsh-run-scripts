@@ -7,8 +7,13 @@
  * run table; this store only mirrors it and translates user intent into route
  * calls.
  */
-import type { RunStatus, RunSummary, ScanResult, ShortcutConfig, WorkspaceOption } from '../protocol.ts'
-import { ApiError, closeAllRuns, closeRun, fetchScan, fetchState, startRun, stopRun } from './api.ts'
+import type {
+  OrphanSummary, PortAdvisory, RunStatus, RunSummary, ScanResult, ShortcutConfig, WorkspaceOption,
+} from '../protocol.ts'
+import {
+  ApiError, closeAllRuns, closeRun, dismissOrphan as dismissOrphanCall, fetchOrphans, fetchScan,
+  fetchState, reapOrphans as reapOrphansCall, startRun, stopRun,
+} from './api.ts'
 import { cardMinimized, pushRecentRun, setCardMinimized, setLastWorkspace } from './prefs.ts'
 
 /** One transient, translatable message. */
@@ -24,6 +29,7 @@ export type Notice =
     readonly lastLine: string | null
     readonly at: number
   }
+  | { readonly kind: 'orphansReaped'; readonly count: number; readonly at: number }
   | { readonly kind: 'error'; readonly code: string; readonly message: string; readonly at: number }
 
 /** The most recent failed run, kept until the user dismisses it. */
@@ -88,6 +94,15 @@ export interface StoreState {
   /** Why the global shortcut could not be registered, when it could not. */
   readonly shortcutError: string | null
   readonly minimized: boolean
+  /** Processes a previous Host left running, and the listeners on their ports. */
+  readonly orphans: readonly OrphanSummary[]
+  readonly orphanAdvisories: readonly PortAdvisory[]
+  /** True once the Host answered, so an empty list is not shown as "loading". */
+  readonly orphansLoaded: boolean
+  /** Set when this profile cannot report leftovers at all. */
+  readonly orphansUnavailable: boolean
+  /** Ids with a reap request in flight. */
+  readonly orphansBusy: readonly string[]
 }
 
 /** How long a restart waits for the previous process group to exit. */
@@ -163,6 +178,11 @@ export class RunScriptsStore {
     anchor: null,
     shortcutError: null,
     minimized: cardMinimized(),
+    orphans: [],
+    orphanAdvisories: [],
+    orphansLoaded: false,
+    orphansUnavailable: false,
+    orphansBusy: [],
   }
 
   private readonly listeners = new Set<() => void>()
@@ -259,6 +279,7 @@ export class RunScriptsStore {
         shortcuts: snapshot.shortcuts,
         lastFailure: failureOf(snapshot.runs, this.state.hiddenFailureAt),
       })
+      void this.refreshOrphans()
     } catch (error) {
       this.patch({ bootError: error instanceof ApiError ? error.code : 'network' })
       this.fail(error)
@@ -626,6 +647,72 @@ export class RunScriptsStore {
     const failure = this.state.lastFailure
     if (failure === null) return
     this.patch({ lastFailure: null, hiddenFailureAt: failure.at })
+  }
+
+  /**
+   * Read the Host's leftover-process sweep.
+   *
+   * A profile that cannot report leftovers answers 501. That is a capability
+   * fact rather than a failure, so it is recorded as unavailable instead of
+   * raising a notice the user cannot act on.
+   */
+  async refreshOrphans(): Promise<void> {
+    if (this.state.orphansUnavailable) return
+    try {
+      const list = await fetchOrphans()
+      this.patch({ orphans: list.orphans, orphanAdvisories: list.advisories, orphansLoaded: true })
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'orphans-unavailable') {
+        this.patch({ orphans: [], orphanAdvisories: [], orphansLoaded: true, orphansUnavailable: true })
+        return
+      }
+      this.fail(error)
+    }
+  }
+
+  /**
+   * Reap the named leftovers, then re-read the sweep.
+   * @param ids - ledger identities shown by the panel.
+   */
+  async reapOrphans(ids: readonly string[]): Promise<void> {
+    if (ids.length === 0) return
+    this.patch({ orphansBusy: [...new Set([...this.state.orphansBusy, ...ids])] })
+    try {
+      const { outcomes } = await reapOrphansCall(ids)
+      let signalled = 0
+      let refusal: { readonly code: string; readonly message: string } | null = null
+      for (const outcome of outcomes) {
+        if (outcome.ok) {
+          signalled += outcome.signalled.length
+          continue
+        }
+        refusal ??= { code: outcome.code, message: outcome.message }
+      }
+      this.patch({
+        notice: refusal === null
+          ? { kind: 'orphansReaped', count: signalled, at: Date.now() }
+          : { kind: 'error', code: refusal.code, message: refusal.message, at: Date.now() },
+      })
+    } catch (error) {
+      this.fail(error)
+    } finally {
+      this.patch({ orphansBusy: this.state.orphansBusy.filter(id => !ids.includes(id)) })
+      await this.refreshOrphans()
+    }
+  }
+
+  /**
+   * Hide one leftover entry; the record stays on disk, marked dismissed.
+   * @param id - ledger identity.
+   */
+  async dismissOrphan(id: string): Promise<void> {
+    this.patch({ orphans: this.state.orphans.filter(entry => entry.id !== id) })
+    try {
+      await dismissOrphanCall(id)
+    } catch (error) {
+      this.fail(error)
+      await this.refreshOrphans()
+    }
   }
 
   /**

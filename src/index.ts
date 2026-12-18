@@ -6,7 +6,11 @@
  * routes and reports that scanning is unavailable.
  */
 import type { Context } from '@deepseek-ai/cordis'
+import { randomUUID } from 'node:crypto'
 import { Config, type RunScriptsConfig } from './config.ts'
+import { defaultLedgerDirectory, openLedger, type LedgerStore } from './ledger.ts'
+import { createOrphanService, type OrphanServiceLike } from './orphans.ts'
+import { systemProcProbe } from './proc.ts'
 import { registerRoutes, type ConnectionFetchLike, type WorkspaceInfo } from './routes.ts'
 import { RunManager } from './runs.ts'
 
@@ -45,13 +49,46 @@ export const inject = ['workspaceRegistry']
  * @param config - validated plugin configuration.
  */
 export function apply(ctx: Context, config: RunScriptsConfig): void {
-  const runs = new RunManager(config)
-  const onExit = (): void => { runs.dispose() }
+  // Kept in a cache directory: losing the ledger costs the ability to identify
+  // older leftovers, never the ability to run anything.
+  const bootId = randomUUID()
+  const ledger: LedgerStore = openLedger(defaultLedgerDirectory())
+  const probe = systemProcProbe()
+  const runs = new RunManager(config, undefined, { ledger, probe, bootId })
+  // Only the exit path is synchronous: a process that is already leaving cannot
+  // wait, and SIGTERM is what lets a script cascade its own cleanup.
+  const onExit = (): void => { runs.disposeSync() }
   process.once('exit', onExit)
-  ctx.effect(() => () => {
+  ctx.effect(() => async () => {
     process.removeListener('exit', onExit)
-    runs.dispose()
+    await runs.dispose()
   }, 'run-scripts: process cleanup')
+
+  if (config.orphanPolicy !== 'off') {
+    void ledger.prune(config.orphanRetentionHours * 60 * 60 * 1000).catch(() => {})
+  }
+
+  const orphans: OrphanServiceLike | undefined = config.orphanPolicy === 'off'
+    ? undefined
+    : createOrphanService({
+      ledger,
+      probe,
+      bootId,
+      hostPid: process.pid,
+      retentionMs: config.orphanRetentionHours * 60 * 60 * 1000,
+      graceMs: config.orphanGraceMs,
+      activeRuns: () => ({ ids: runs.list().map(run => run.id), pids: runs.activePids() }),
+    })
+
+  // Opt-in only: a crash is not permission to kill whatever survived it, so the
+  // default lists leftovers and waits for the user to pick one.
+  if (config.orphanPolicy === 'reap' && orphans !== undefined) {
+    void (async () => {
+      const list = await orphans.list()
+      const ids = list.orphans.filter(entry => entry.verified).map(entry => entry.id)
+      if (ids.length > 0) await orphans.reap(ids)
+    })().catch(() => {})
+  }
 
   const workspaces = (): readonly WorkspaceInfo[] => {
     const registry = ctx.get('workspaceRegistry') as WorkspaceRegistryLike | undefined
@@ -78,7 +115,7 @@ export function apply(ctx: Context, config: RunScriptsConfig): void {
     const fetch = connection?.fetch
     if (fetch === undefined) return
     scope.effect(
-      () => registerRoutes({ config, runs, workspaces, fetch, saveConfig }),
+      () => registerRoutes({ config, runs, workspaces, fetch, saveConfig, orphans }),
       'run-scripts: routes',
     )
   })
