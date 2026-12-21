@@ -443,17 +443,11 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
   const capOf = (key: CommandKey): readonly string[] => caps.get(key) ?? []
 
   // The modal draws its own title bar, so only the page surface needs one.
-  const heading = React.createElement('div', { className: 'drs-heading' },
-    dialog ? null : React.createElement('h1', null, t('title')),
-    React.createElement('div', { className: 'drs-heading-actions' },
-      React.createElement('button', {
-        type: 'button',
-        className: 'drs-btn',
-        disabled: state.scanning || root === null || state.bootError !== null,
-        onClick: () => { void store.rescan() },
-      }, state.scanning ? t('action.scanning') : t('action.rescan')),
-    ),
-  )
+  const heading = dialog
+    ? null
+    : React.createElement('div', { className: 'drs-heading' },
+      React.createElement('h1', null, t('title')),
+    )
 
   const toolbar = React.createElement('div', { className: 'drs-toolbar drs-toolbar-main' },
     React.createElement('button', {
