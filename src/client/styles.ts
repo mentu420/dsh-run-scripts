@@ -26,6 +26,7 @@ export const STYLES = `
   min-height: 0;
   overflow: auto;
   scrollbar-gutter: stable;
+  overscroll-behavior: contain;
 }
 .drs-content {
   max-width: 960px;
@@ -45,7 +46,6 @@ export const STYLES = `
 }
 [data-platform='darwin'] .drs-heading { padding-top: calc(28px + var(--dsh-frame-top-clearance, 0px)); }
 .drs-heading h1 { flex: 0 1 auto; min-width: 0; margin: 0; font-size: 20px; line-height: 28px; font-weight: 500; }
-.drs-heading-actions { display: flex; flex: none; align-items: center; gap: 8px; }
 .drs-subtitle { margin: 0 0 16px; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 20px; }
 
 .drs-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
@@ -766,6 +766,10 @@ export const STYLES = `
 }
 /* The modal owns the frame, so the panel drops its page chrome inside it. */
 .drs-page-dialog {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  height: auto;
   background: transparent;
 }
 .drs-page-dialog .drs-heading {
