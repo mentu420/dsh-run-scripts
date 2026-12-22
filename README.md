@@ -30,7 +30,7 @@ Install this bundle when the workspace is the working unit: a dozen repositories
 <a id="use-this-package"></a>
 ## Use this package
 
-Enable **Run scripts** in the Web or Desktop **Plugins** page when a workspace holds more than one repository. The bundle declares `dsh.bundle`, so a profile takes it as a layer and mounts it: a `main` page in the sidebar, a frame-overlay dialog, and a card pinned to the conversation header. The Host answers the scan over its own routes; the browser half never touches the filesystem.
+Enable **Run scripts** in the Web or Desktop **Plugins** page when a workspace holds more than one repository. The bundle declares `dsh.bundle`, so a profile takes it as a layer and mounts it: a `main` page in the sidebar, a frame-overlay dialog, and a floating run card that starts at the conversation header and snaps to the left or right edge after a drag. The Host answers the scan over its own routes; the browser half never touches the filesystem.
 
 ### Installing the Bundle
 
@@ -77,7 +77,7 @@ There is no registry version to update against yet: replace a tarball install by
 
 1. Click **Run scripts** in the sidebar, or press `Cmd/Ctrl+Shift+R` to open the dialog from anywhere, including the composer.
 2. Pick a package with the repository picker — it lists every `package.json` of every repository, each sub-app of a monorepo on its own row.
-3. Find the script and click the round run button beside it. The panel reports something like "test started", and the script appears in the card at the top right.
+3. Find the script and click the round run button beside it. The panel reports something like "test started", and the script appears in the card at the top right. Drag the card by its header to move it anywhere; on release it snaps to the nearer horizontal edge and remembers its position.
 4. In the card, open the detected preview address, read the output, restart, or close that row; the card's `×` stops every script at once. A stopped script leaves the card on its own.
 5. When a script fails, come back to the panel: **View output** on the failure banner opens the same log view.
 
@@ -119,7 +119,7 @@ When the profile cannot write configuration (no config editor, or no owning Load
 | `retainFinishedSeconds` | `60` | How long a finished run stays visible before it is dropped. |
 | `retainFailedSeconds` | `900` | How long a failed run stays in memory, so its output remains readable. |
 | `logLines` | `400` | Most output lines kept per run for the log view, also bounded by 256 KiB. |
-| `orphanPolicy` | `notify` | `off`, `notify` or `reap`; what to do about processes a previous Host left running. |
+| `orphanPolicy` | `reap` | `off`, `notify` or `reap`; what to do with processes a previous Host left running. `reap` reaps verified leftovers on startup, `notify` leaves them alone, and `off` disables the ledger and detection. |
 | `orphanGraceMs` | `2000` | How long a reclaimed leftover gets after `SIGTERM` before `SIGKILL`. |
 | `orphanRetentionHours` | `72` | How long the on-disk run ledger is kept for leftover detection. |
 | `shortcutPanel` | `primary+shift+KeyR` | Chord that opens the Run scripts dialog from anywhere. |
@@ -143,7 +143,7 @@ To set the options by hand, patch this plugin's row in your profile's `cordis.pa
 - **Pick the package first, then the script.** The repository picker lists every package of every repository, so a script runs in the directory that owns its `package.json`; `apps/web`'s `dev` never runs at the repository root.
 - **Recent commands come first.** A collapsible Recent group lists the commands run in this workspace across projects, newest first, with a relative time and the repository name; the selected package's scripts follow underneath. One search box filters both, and typing expands the group.
 - **One run control per script.** Clicking a script's name never starts anything; only the round button beside it does. A script that is already running turns that button into a running dot and disables it.
-- **One card tracks every run.** Repository, script, the preview address detected in the output, plus output, restart and close. A script leaves the card the moment it stops, and the card's `×` stops every script at once.
+- **One card tracks every run — and can be moved.** Repository, script, the preview address detected in the output, plus output, restart and close. Drag the card by its header to move it; on release it snaps to the left or right edge, and the saved position returns next time. A script leaves the card the moment it stops, and the card's `×` stops every script at once.
 
   ![The run card: repository, script, detected preview address, restart and close](docs/screenshots/card.png)
 
@@ -239,8 +239,8 @@ These limits define when the bundle is a poor fit or needs care. They are curren
 - **No interactive scripts** — the child gets no stdin and no TTY, so prompts and full-screen tools do not work. Long-running servers do: stop or restart them from the card.
 - **Only `package.json` scripts** — task runners such as `just`, `make`, or `turbo` pipelines are not enumerated.
 - **Only registered workspaces** — a scan root must be a workspace the Host already knows, and a script must live inside it.
-- **The run table lives in memory** — restarting DSH clears the card. The only thing written to disk is a run ledger in `~/.dsh/cache/dsh-run-scripts/runs`, and only so that processes a previous session left running can be recognised. Recent commands, the last workspace and the last package live in the browser's `localStorage`.
-- **Leftover detection needs the ledger** — a process left by a Host that died before it ever wrote a record is not found. Set `orphanPolicy` to `off` to keep the plugin from reading or writing the ledger at all.
+- **The run table lives in memory** — restarting DSH clears the card. Recent commands, the last workspace, the last package and the card's snapped position live in the browser's `localStorage`. The only thing written to disk is a run ledger in `~/.dsh/cache/dsh-run-scripts/runs`, and only so that processes a previous session left running can be recognised.
+- **Leftover cleanup depends on the ledger** — unloading the plugin stops every running script (`SIGTERM`, then `SIGKILL` after a grace period); exiting DSH sends `SIGTERM` to the scripts and removes this Host's ledger records once they are gone. With the default `orphanPolicy: reap`, verified leftovers from a Host that crashed are reaped on the next start; a process left before the Host ever wrote a record is not found. Set `orphanPolicy` to `off` to keep the plugin from reading or writing the ledger at all.
 - **Output lives in memory only** — each run keeps its last `logLines` lines, up to 256 KiB; when earlier lines are dropped the log says so, and restarting DSH clears all output.
 - **Preview detection is heuristic** — only a loopback URL printed by the process is picked up (`localhost`, `127.0.0.1`, `[::1]`, `0.0.0.0`).
 - **Linux browsers have no default shortcut** — the Web allowlist for Linux admits only a fixed set of chords, so none of the four shortcuts is bound there by default; bind them yourself in **Settings** → **Shortcuts**.
