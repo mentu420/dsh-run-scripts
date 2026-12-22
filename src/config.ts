@@ -93,7 +93,7 @@ export const Config: Schema<RunScriptsConfig> = Schema.object({
     .description('How long a failed run and its output stay readable.'),
   logLines: Schema.natural().min(1).max(2000).default(400)
     .description('Most output lines kept per run for the log view.'),
-  orphanPolicy: Schema.union(['off', 'notify', 'reap'] as const).default('notify')
+  orphanPolicy: Schema.union(['off', 'notify', 'reap'] as const).default('reap')
     .description('What to do with processes a previous Host left running: ignore them, list them, or reap verified ones.'),
   orphanGraceMs: Schema.natural().min(200).max(30000).default(2000)
     .description('How long a leftover process gets after SIGTERM before it is killed.'),

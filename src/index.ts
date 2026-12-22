@@ -59,9 +59,30 @@ export function apply(ctx: Context, config: RunScriptsConfig): void {
   // wait, and SIGTERM is what lets a script cascade its own cleanup.
   const onExit = (): void => { runs.disposeSync() }
   process.once('exit', onExit)
+
+  /** Drop this Host's finished ledger records after a clean shutdown. */
+  const forgetCleanLedger = async (): Promise<void> => {
+    try {
+      const owned = (await ledger.readAll()).filter(entry => entry.hostPid === process.pid)
+      if (owned.length === 0) return
+      const pidsOf = (entry: typeof owned[number]): number[] =>
+        [entry.root.pid, ...entry.tracked.map(identity => identity.pid)].filter(pid => pid > 1)
+      const deadline = Date.now() + 500
+      while (Date.now() < deadline && owned.some(entry => pidsOf(entry).some(pid => probe.isAlive(pid)))) {
+        await new Promise<void>((resolve) => { setTimeout(resolve, 50) })
+      }
+      for (const entry of owned) {
+        if (pidsOf(entry).every(pid => !probe.isAlive(pid))) await ledger.remove(entry.id)
+      }
+    } catch {
+      /* best effort: a leftover record is still swept on the next startup */
+    }
+  }
+
   ctx.effect(() => async () => {
     process.removeListener('exit', onExit)
     await runs.dispose()
+    await forgetCleanLedger()
   }, 'run-scripts: process cleanup')
 
   if (config.orphanPolicy !== 'off') {
@@ -80,8 +101,8 @@ export function apply(ctx: Context, config: RunScriptsConfig): void {
       activeRuns: () => ({ ids: runs.list().map(run => run.id), pids: runs.activePids() }),
     })
 
-  // Opt-in only: a crash is not permission to kill whatever survived it, so the
-  // default lists leftovers and waits for the user to pick one.
+  // Crash fallback: clean shutdowns clear their own records and processes, so
+  // only a killed Host reaches this sweep; verified leftovers are reaped.
   if (config.orphanPolicy === 'reap' && orphans !== undefined) {
     void (async () => {
       const list = await orphans.list()

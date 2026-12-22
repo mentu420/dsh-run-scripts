@@ -109,4 +109,14 @@ describe('prefs', () => {
     prefs.setCardMinimized(true)
     assert.equal(prefs.cardMinimized(), true)
   })
+
+  test('remembers the snapped card position and ignores malformed storage', () => {
+    assert.equal(prefs.cardPosition(), null)
+    prefs.setCardPosition({ side: 'left', y: 140 })
+    assert.deepEqual(prefs.cardPosition(), { side: 'left', y: 140 })
+    prefs.setCardPosition({ side: 'right', y: 260 })
+    assert.deepEqual(prefs.cardPosition(), { side: 'right', y: 260 })
+    storage.setItem('dsh-run-scripts:v1', JSON.stringify({ cardPosition: { side: 'middle', y: 10 } }))
+    assert.equal(prefs.cardPosition(), null)
+  })
 })

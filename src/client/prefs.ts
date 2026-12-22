@@ -8,6 +8,8 @@
  * only costs the extras.
  */
 
+import type { CardPosition } from './card-geometry.ts'
+
 /** One recently launched command, keyed by repository and package path. */
 export interface RecentEntry {
   readonly repoRelPath: string
@@ -35,6 +37,8 @@ interface Prefs {
   target: Record<string, StoredTarget>
   /** Whether the Recent group is collapsed, per workspace. */
   recentCollapsed: Record<string, boolean>
+  /** Where the user last snapped the run card, or null to follow the header anchor. */
+  cardPosition: CardPosition | null
 }
 
 const STORAGE_KEY = 'dsh-run-scripts:v1'
@@ -47,6 +51,7 @@ function load(): Prefs {
     lastRoot: null,
     target: {},
     recentCollapsed: {},
+    cardPosition: null,
   }
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY)
@@ -91,12 +96,22 @@ function load(): Prefs {
         recent[root] = entries
       }
     }
+    let cardPosition: CardPosition | null = null
+    if (record.cardPosition !== null && typeof record.cardPosition === 'object'
+      && !Array.isArray(record.cardPosition)) {
+      const parsedPosition = record.cardPosition as Record<string, unknown>
+      if ((parsedPosition.side === 'left' || parsedPosition.side === 'right')
+        && typeof parsedPosition.y === 'number' && Number.isFinite(parsedPosition.y)) {
+        cardPosition = { side: parsedPosition.side, y: parsedPosition.y }
+      }
+    }
     return {
       recent,
       minimized: record.minimized === true,
       lastRoot: typeof record.lastRoot === 'string' && record.lastRoot !== '' ? record.lastRoot : null,
       target,
       recentCollapsed,
+      cardPosition,
     }
   } catch {
     return empty
@@ -196,5 +211,19 @@ export function cardMinimized(): boolean {
 export function setCardMinimized(minimized: boolean): void {
   const value = load()
   value.minimized = minimized
+  save(value)
+}
+
+/** Read where the user last snapped the run card. */
+export function cardPosition(): CardPosition | null {
+  return load().cardPosition
+}
+
+/** Remember where the user snapped the run card. */
+export function setCardPosition(position: CardPosition): void {
+  const value = load()
+  const current = value.cardPosition
+  if (current !== null && current.side === position.side && current.y === position.y) return
+  value.cardPosition = { side: position.side, y: position.y }
   save(value)
 }

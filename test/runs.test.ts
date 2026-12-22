@@ -5,7 +5,9 @@ import { after, before, describe, test } from 'node:test'
 import { descendantsOf, resolveBinary, RunManager, SpawnFailure } from '../src/runs.ts'
 import type { StartRunRequest } from '../src/runs.ts'
 import type { ProcRow } from '../src/protocol.ts'
-import { removeDirectory, tempDirectory, testConfig, waitFor, writeManifest } from './helpers.ts'
+import { readFileSync } from 'node:fs'
+import { systemProcProbe } from '../src/proc.ts'
+import { removeDirectory, tempDirectory, testConfig, waitFor, writeFileAt, writeManifest } from './helpers.ts'
 
 /** Whether the local machine can run `npm run` at all. */
 const hasNpm = resolveBinary('npm', process.env.PATH) !== null
@@ -338,6 +340,48 @@ describe('RunManager unload', { skip: !hasNpm }, () => {
     const kill = calls.indexOf('SIGKILL')
     assert.notEqual(term, -1, 'the group was terminated first')
     assert.ok(kill > term, `SIGKILL must follow SIGTERM, got ${calls.join(',')}`)
+  })
+
+  test('unload kills a detached descendant recorded while the run lived', async () => {
+    const dir = path.join(root, 'unload-detached')
+    await writeManifest(root, 'unload-detached', { spawn: 'node root.js' })
+    await writeFileAt(root, 'unload-detached/worker.js',
+      'process.on(\'SIGTERM\', () => {}); setInterval(() => {}, 1000);\n')
+    await writeFileAt(root, 'unload-detached/root.js', [
+      "const { spawn } = require('node:child_process')",
+      "const { writeFileSync } = require('node:fs')",
+      "const { join } = require('node:path')",
+      "const child = spawn(process.execPath, [join(__dirname, 'worker.js')], { detached: true, stdio: 'ignore' })",
+      "writeFileSync(join(__dirname, 'worker.pid'), String(child.pid))",
+      "process.on('SIGTERM', () => {})",
+      'setInterval(() => {}, 1000)',
+      '',
+    ].join('\n'))
+    const manager = new RunManager(testConfig(), undefined, {
+      ledger: { write: async () => {} },
+      probe: systemProcProbe(),
+    })
+    const pidFile = path.join(dir, 'worker.pid')
+    manager.start(request(dir, 'spawn'))
+    const workerPid = await waitFor(() => {
+      try {
+        const pid = Number(readFileSync(pidFile, 'utf8'))
+        return Number.isSafeInteger(pid) && pid > 1 ? pid : undefined
+      } catch {
+        return undefined
+      }
+    }, 8000)
+    // One ledger snapshot (3 s) must see the detached worker before unload.
+    await new Promise<void>(resolve => { setTimeout(resolve, 3400) })
+    await manager.dispose()
+    await waitFor(() => {
+      try {
+        process.kill(workerPid, 0)
+        return undefined
+      } catch {
+        return true
+      }
+    }, 3000)
   })
 
   test('unload stops accepting new runs', async () => {

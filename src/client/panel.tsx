@@ -72,7 +72,6 @@ function noticeText(notice: Notice, t: Translate): string {
     case 'started': return t('notice.started', { script: notice.script })
     case 'alreadyRunning': return t('notice.alreadyRunning', { script: notice.script })
     case 'stopped': return t('notice.stopped', { script: notice.script })
-    case 'orphansReaped': return t('notice.orphansReaped', { count: notice.count })
     case 'finished':
       return t('status.lastResult', { script: notice.script, status: t(`status.${notice.status}`) })
   }
@@ -600,8 +599,6 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
 
   const empty = renderEmpty(state, t, searching, query, chain)
 
-  const orphanBlock = renderOrphans(state, t)
-
   const scriptSectionHead = target === null
     ? null
     : React.createElement('div', { className: 'drs-section-head', role: 'presentation' },
@@ -652,7 +649,6 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
         banner,
         shortcutError,
         failureBlock,
-        orphanBlock,
         empty,
         list,
       ),
@@ -664,80 +660,6 @@ export function RunScriptsPanel(props: PanelProps): React.ReactElement {
 /** Build the tooltip text for one control, including its keycap. */
 function capHint(label: string, keys: readonly string[]): string {
   return keys.length === 0 ? label : `${label} (${keys.join('')})`
-}
-
-/**
- * Render what a previous Host left running.
- *
- * Reaping is the one action here that kills something the user did not start in
- * this window, so a row is only actionable when every one of its processes was
- * re-verified; anything else is listed with the reason instead of a button.
- * @param state - the store snapshot.
- * @param t - translator.
- * @returns the block, or `null` when there is nothing to say.
- */
-function renderOrphans(state: StoreState, t: Translate): React.ReactElement | null {
-  if (!state.orphansLoaded || state.orphansUnavailable) return null
-  if (state.orphans.length === 0 && state.orphanAdvisories.length === 0) return null
-  const busy = new Set(state.orphansBusy)
-  const actionable = state.orphans.filter(entry => entry.verified).map(entry => entry.id)
-  const rows = state.orphans.map((entry) => {
-    const label = `${entry.repoName}${entry.packageRelPath === '' ? '' : ` › ${entry.packageRelPath}`} · ${entry.script}`
-    const pids = entry.pids.filter(pid => pid.alive).map(pid => pid.pid)
-    const meta: string[] = []
-    if (pids.length > 0) meta.push(t('orphan.pids', { pids: pids.join(', ') }))
-    if (entry.ports.length > 0) meta.push(t('orphan.ports', { ports: entry.ports.join(', ') }))
-    meta.push(agoText(formatAgo(entry.startedAt, Date.now()), t))
-    return React.createElement('li', { key: entry.id, className: 'drs-orphan' },
-      React.createElement('div', { className: 'drs-orphan-main' },
-        React.createElement('span', { className: 'drs-orphan-name' }, label),
-        React.createElement('span', { className: 'drs-orphan-meta' }, meta.join(' · ')),
-        entry.blocked === null
-          ? null
-          : React.createElement('span', { className: 'drs-orphan-blocked' }, t(`orphan.blocked.${entry.blocked}`)),
-      ),
-      React.createElement('div', { className: 'drs-orphan-actions' },
-        React.createElement('button', {
-          type: 'button',
-          className: 'drs-btn',
-          disabled: !entry.verified || busy.has(entry.id),
-          title: entry.verified ? t('orphan.reap') : t('orphan.notVerified'),
-          onClick: () => { void store.reapOrphans([entry.id]) },
-        }, busy.has(entry.id) ? t('orphan.reaping') : t('orphan.reap')),
-        React.createElement('button', {
-          type: 'button',
-          className: 'drs-icon-btn',
-          title: t('orphan.dismiss'),
-          'aria-label': `${t('orphan.dismiss')} ${entry.script}`,
-          onClick: () => { void store.dismissOrphan(entry.id) },
-        }, React.createElement('span', { 'aria-hidden': true }, '×')),
-      ),
-    )
-  })
-  const advisories = state.orphanAdvisories.map(advisory =>
-    React.createElement('li', { key: `port-${String(advisory.pid)}-${String(advisory.port)}`, className: 'drs-orphan' },
-      React.createElement('div', { className: 'drs-orphan-main' },
-        React.createElement('span', { className: 'drs-orphan-name' },
-          t('orphan.advisory', { port: advisory.port, pid: advisory.pid })),
-        React.createElement('span', { className: 'drs-orphan-meta' }, advisory.cwd ?? advisory.command),
-      ),
-    ))
-  return React.createElement('div', { className: 'drs-orphans' },
-    React.createElement('div', { className: 'drs-orphans-head' },
-      React.createElement('span', { className: 'drs-orphans-title' },
-        t('orphan.title', { count: state.orphans.length })),
-      actionable.length > 1
-        ? React.createElement('button', {
-          type: 'button',
-          className: 'drs-btn',
-          disabled: state.orphansBusy.length > 0,
-          onClick: () => { void store.reapOrphans(actionable) },
-        }, t('orphan.reapAll'))
-        : null,
-    ),
-    React.createElement('p', { className: 'drs-orphans-hint' }, t('orphan.hint')),
-    React.createElement('ul', { className: 'drs-orphan-list' }, [...rows, ...advisories]),
-  )
 }
 
 /** Render the one empty state that applies, if any. */
@@ -839,7 +761,7 @@ function renderRow(input: RowRenderInput): React.ReactNode {
     })
     return React.createElement('div', {
       key,
-      className: 'drs-row drs-row-recent',
+      className: 'drs-row',
       'data-row-key': key,
       'data-focused': input.focused === key,
       tabIndex: tab,
