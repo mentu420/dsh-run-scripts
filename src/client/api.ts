@@ -1,7 +1,7 @@
 /** Thin JSON client over this plugin's Host routes. */
 import { ROUTE_PREFIX } from '../route.ts'
 import type {
-  ConfigSnapshot, JsonConfigValue, OrphanList, ReapOutcome, RouteResult, RunLog, RunSummary,
+  ConfigSnapshot, JsonConfigValue, RouteResult, RunLog, RunSummary,
   ScanResult, StateSnapshot,
 } from '../protocol.ts'
 
@@ -113,32 +113,6 @@ export function closeAllRuns(): Promise<{ stopped: number }> {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({}),
-  })
-}
-
-/** Read what a previous Host left running. */
-export function fetchOrphans(): Promise<OrphanList> {
-  return call<OrphanList>('/orphans')
-}
-
-/**
- * Reap leftover runs.
- * @param ids - ledger identities; the Host never accepts a pid from here.
- */
-export function reapOrphans(ids: readonly string[]): Promise<{ outcomes: ReapOutcome[] }> {
-  return call<{ outcomes: ReapOutcome[] }>('/orphans/reap', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ ids }),
-  })
-}
-
-/** Hide one leftover run from later sweeps. */
-export function dismissOrphan(id: string): Promise<{ dismissed: true }> {
-  return call<{ dismissed: true }>('/orphans/dismiss', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ id }),
   })
 }
 

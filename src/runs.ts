@@ -171,10 +171,11 @@ interface RunRecord {
 /** Internal view of a run whose fields advance while the child executes. */
 type MutableRunSummary = { -readonly [K in keyof RunSummary]: RunSummary[K] }
 
-/** One child detached from the table, kept only so a signal can still reach its group. */
+/** One run detached from the table, keeping every pid a signal must still reach. */
 interface UnloadTarget {
-  readonly child: ChildProcess
   readonly pid: number | undefined
+  /** Descendants seen while the run lived, including ones in detached groups. */
+  readonly members: readonly ProcIdentity[]
 }
 
 /**
@@ -207,6 +208,18 @@ export function descendantsOf(rows: readonly ProcRow[], rootPid: number): ProcRo
     }
   }
   return found
+}
+
+/** Every pid one unload target covers, excluding this process and its parent. */
+function unloadPids(targets: readonly UnloadTarget[]): number[] {
+  const pids = new Set<number>()
+  for (const target of targets) {
+    if (target.pid !== undefined && target.pid > 1) pids.add(target.pid)
+    for (const member of target.members) if (member.pid > 1) pids.add(member.pid)
+  }
+  pids.delete(process.pid)
+  pids.delete(process.ppid)
+  return [...pids]
 }
 
 /** The port of one loopback URL, or `null` when it names none. */
@@ -648,7 +661,7 @@ export class RunManager {
 
   /** Signal every run without waiting, for the process exit path. */
   disposeSync(): void {
-    for (const record of this.collectForUnload()) this.signalGroup(record, 'SIGTERM')
+    for (const target of this.collectForUnload()) this.signalTarget(target, 'SIGTERM')
   }
 
   /**
@@ -657,19 +670,19 @@ export class RunManager {
    * A plain `SIGKILL` here is what used to strand the children of a script that
    * spawns them detached: the script's own trap never ran, so its grandchildren
    * survived in process groups this plugin does not own. Sending `SIGTERM`
-   * first, and only escalating for what is still alive, keeps that cascade.
+   * first, waiting for every pid — root and tracked descendants alike — and
+   * then escalating to `SIGKILL` keeps that cascade and leaves nothing behind.
    * @returns nothing; the table is already empty when this resolves.
    */
   async dispose(): Promise<void> {
-    const children = this.collectForUnload()
-    if (children.length === 0) return
-    for (const record of children) this.signalGroup(record, 'SIGTERM')
-    const pids = children.map(record => record.pid).filter((pid): pid is number => pid !== undefined)
-    await this.waitGone(pids, DISPOSE_GRACE_MS)
-    for (const record of children) this.signalGroup(record, 'SIGKILL')
+    const targets = this.collectForUnload()
+    if (targets.length === 0) return
+    for (const target of targets) this.signalTarget(target, 'SIGTERM')
+    await this.waitGone(unloadPids(targets), DISPOSE_GRACE_MS)
+    for (const target of targets) this.signalTarget(target, 'SIGKILL')
   }
 
-  /** One run's child, keeping the pid the signals need after the table is gone. */
+  /** One run's identity, kept after the table is gone so every pid can be signalled. */
   private collectForUnload(): UnloadTarget[] {
     const targets: UnloadTarget[] = []
     for (const record of [...this.runs.values()]) {
@@ -679,9 +692,8 @@ export class RunManager {
       record.pruneTimer = null
       record.killTimer = null
       const child = record.child
-      const pid = child?.pid
       if (child === null) continue
-      targets.push({ child, pid })
+      targets.push({ pid: child.pid, members: [...record.tracked.values()] })
       record.child = null
     }
     this.runs.clear()
@@ -689,34 +701,52 @@ export class RunManager {
     return targets
   }
 
-  /** Signal one unloaded run's group, falling back to the child itself. */
-  private signalGroup(target: UnloadTarget, signal: NodeJS.Signals): void {
-    const { child, pid } = target
-    if (pid === undefined) return
+  /**
+   * Signal every pid and process group one unloaded run owns, in a detached
+   * group or the root's own. A dead leader does not mean an empty group, so the
+   * group signal is attempted without an `alive` pre-check.
+   * @param target - the run's root pid and tracked descendants.
+   * @param signal - SIGTERM on the graceful pass, SIGKILL after the grace.
+   */
+  private signalTarget(target: UnloadTarget, signal: NodeJS.Signals): void {
+    const pids = new Set<number>()
+    if (target.pid !== undefined && target.pid > 1) pids.add(target.pid)
+    for (const member of target.members) if (member.pid > 1) pids.add(member.pid)
+    pids.delete(process.pid)
+    pids.delete(process.ppid)
+    if (pids.size === 0) return
     if (process.platform === 'win32') {
       if (signal !== 'SIGKILL') return
-      try {
-        this.spawnImpl('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
-          .once('error', () => {})
-      } catch {
-        /* nothing left to do */
+      for (const pid of pids) {
+        try {
+          this.spawnImpl('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
+            .once('error', () => {})
+        } catch {
+          /* nothing left to do */
+        }
       }
       return
     }
-    const alive = (): boolean => {
+    const groups = new Set<number>()
+    if (target.pid !== undefined && target.pid > 1) groups.add(target.pid)
+    for (const member of target.members) {
+      if (member.pgid !== null && member.pgid > 1 && member.pgid === member.pid) groups.add(member.pgid)
+    }
+    const signalledGroups = new Set<number>()
+    for (const group of groups) {
       try {
-        process.kill(pid, 0)
-        return true
+        process.kill(-group, signal)
+        signalledGroups.add(group)
       } catch {
-        return false
+        /* group already gone */
       }
     }
-    if (!alive()) return
-    try {
-      process.kill(-pid, signal)
-    } catch {
+    for (const pid of pids) {
+      if (pid === target.pid && signalledGroups.has(pid)) continue
+      const member = target.members.find(candidate => candidate.pid === pid)
+      if (member !== undefined && member.pgid !== null && signalledGroups.has(member.pgid)) continue
       try {
-        child.kill(signal)
+        process.kill(pid, signal)
       } catch {
         /* already gone */
       }
