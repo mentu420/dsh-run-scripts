@@ -1,7 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
+- **Runs on DSH 0.4.0-rc.1.** `engines.dsh` is now `^0.4.0-rc.1`; workspace roots
+  come from each workspace's default environment instead of the removed
+  `Workspace.path`, so the panel keeps listing all workspaces. DSH 0.2 and 0.3
+  are no longer supported.
 - **Unloading a plugin no longer strands a script's children.** A script that
   spawns its workers `detached` puts them in process groups this plugin never
   led, so the old unconditional `SIGKILL` on unload killed the script before its

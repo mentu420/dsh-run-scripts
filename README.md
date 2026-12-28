@@ -10,7 +10,7 @@ English | [中文](README.zh.md)
 <a href="https://github.com/mentu420/dsh-run-scripts/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/mentu420/dsh-run-scripts/actions/workflows/ci.yml/badge.svg" /></a>
 <a href="https://github.com/mentu420/dsh-run-scripts/releases"><img alt="Release" src="https://img.shields.io/github/v/release/mentu420/dsh-run-scripts" /></a>
 <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-yellow.svg" /></a>
-<img alt="DSH: 0.2.1 or newer, and 0.3" src="https://img.shields.io/badge/DSH-0.2.1%2B%20%7C%200.3-4d6bfe" />
+<img alt="DSH: 0.4" src="https://img.shields.io/badge/DSH-0.4-4d6bfe" />
 
 ## Summary
 
@@ -68,7 +68,7 @@ There is no registry version to update against yet: replace a tarball install by
 
 ### Compatibility
 
-- [DeepSeek (DSH)](https://github.com/deepseek-ai/deepseek-harness) `>=0.2.1 <0.3.0-0 || ^0.3.0-rc.1`
+- [DeepSeek (DSH)](https://github.com/deepseek-ai/deepseek-harness) `^0.4.0-rc.1`
 - Node.js 24 or newer
 
 ### Usage

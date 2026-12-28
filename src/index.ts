@@ -19,7 +19,10 @@ export type { RunScriptsConfig }
 
 /** Registry face this plugin needs. */
 interface WorkspaceRegistryLike {
-  list(): readonly { readonly id: string; readonly title: string; readonly path: string }[]
+  list(): readonly { readonly id: string; readonly title: string; readonly defaultEnvironmentId: string }[]
+  readonly environments: {
+    mainDirectory(environmentId: string): string
+  }
 }
 
 /** Loader row home: the addressable entry a configuration write targets. */
@@ -115,7 +118,11 @@ export function apply(ctx: Context, config: RunScriptsConfig): void {
     const registry = ctx.get('workspaceRegistry') as WorkspaceRegistryLike | undefined
     if (registry === undefined) return []
     try {
-      return registry.list().map(entry => ({ id: entry.id, title: entry.title, path: entry.path }))
+      return registry.list().map(entry => ({
+        id: entry.id,
+        title: entry.title,
+        path: registry.environments.mainDirectory(entry.defaultEnvironmentId),
+      }))
     } catch {
       return []
     }
