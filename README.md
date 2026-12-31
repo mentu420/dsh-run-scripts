@@ -34,16 +34,22 @@ Enable **Run scripts** in the Web or Desktop **Plugins** page when a workspace h
 
 ### Installing the Bundle
 
-The package is not on npm yet, so install the prebuilt tarball that the release workflow attaches:
+Install the package from npm:
+
+```sh
+dsh plugin --profile <profile> add dsh-run-scripts
+```
+
+pnpm's fresh-release window can skip a version published within the last 24 hours; name the exact version to install it right away or to pin a reproducible install:
+
+```sh
+dsh plugin --profile <profile> add dsh-run-scripts@0.3.1
+```
+
+The release workflow also attaches the prebuilt tarballs `dsh-run-scripts-<version>.tgz` and the version-free `dsh-run-scripts.tgz` to each GitHub release, as a fallback that needs no registry:
 
 ```sh
 dsh plugin --profile <profile> add https://github.com/mentu420/dsh-run-scripts/releases/latest/download/dsh-run-scripts.tgz
-```
-
-Name the version instead of `latest` when an install has to be reproducible:
-
-```sh
-dsh plugin --profile <profile> add https://github.com/mentu420/dsh-run-scripts/releases/download/v0.1.0/dsh-run-scripts-0.1.0.tgz
 ```
 
 If the harness starts through npx, prefix the command with `npx @deepseek-ai/dsh`. Desktop manages its own profile: install from **Plugins** → **Add plugin** with the same URL, or quit the app and run the CLI with `--profile desktop` — a `web` profile installation does not appear in the Desktop app.
@@ -60,11 +66,9 @@ To mount it by hand, add this package to the profile's `package.json` dependenci
       name: dsh-run-scripts
 ```
 
-`dsh plugin add dsh-run-scripts` resolves only once the package is published to npm; until then the tarball or a checkout is the install path.
-
 ### Upgrade and removal
 
-There is no registry version to update against yet: replace a tarball install by installing the next release URL, and remove the package with `dsh plugin --profile <profile> remove dsh-run-scripts`. Switching the bundle off in **Plugins** deselects the layer and leaves the package installed.
+Upgrade with `dsh plugin --profile <profile> add dsh-run-scripts@<version>` (or the Plugin Manager's update action), replace a tarball install by installing the next release URL, and remove the package with `dsh plugin --profile <profile> remove dsh-run-scripts`. Switching the bundle off in **Plugins** deselects the layer and leaves the package installed.
 
 ### Compatibility
 

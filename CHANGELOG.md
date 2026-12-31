@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.1
+
+- **First npm release and README refresh.** The English and Chinese READMEs now
+  document the npm install path first, keep the GitHub Release tarball as a
+  fallback, and explain pnpm's 24-hour fresh-release window. The 0.3.0 note
+  that described `orphanPolicy` as manual by default was corrected: the
+  configuration schema defaults to `reap`, while `notify` keeps reaping manual.
+
 ## 0.3.0
 
 - **Runs on DSH 0.4.0-rc.1.** `engines.dsh` is now `^0.4.0-rc.1`; workspace roots
@@ -19,8 +27,9 @@
   this plugin's process group. On the next load the panel lists what a previous
   session left behind, with the pids, the ports it announced and how long ago it
   started.
-- **Reaping is manual by default.** `orphanPolicy` is `notify`: nothing is killed
-  unless the user asks for that one entry. A record whose Host process is still
+- **Reaping is on by default.** `orphanPolicy` is `reap`: verified leftovers are
+  reclaimed on the next load; set `notify` to keep reaping manual and kill
+  nothing unless the user asks for that one entry. A record whose Host process is still
   alive is never listed at all, so a test environment and a production one can
   run side by side. Every process is verified against its recorded command line
   and directory immediately before the signal, because a pid can be reused.

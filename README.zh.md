@@ -34,16 +34,22 @@ kind: "package-bundle"
 
 ### 安装 Bundle
 
-本包尚未发布到 npm，因此安装发布流程附带的预构建 tarball：
+从 npm 安装：
+
+```sh
+dsh plugin --profile <profile> add dsh-run-scripts
+```
+
+pnpm 的新版本冷却窗口可能跳过发布不足 24 小时的版本；需要立即安装或可复现安装时写明确版本：
+
+```sh
+dsh plugin --profile <profile> add dsh-run-scripts@0.3.1
+```
+
+发布流程还会把预构建的 `dsh-run-scripts-<version>.tgz` 与不带版本号的 `dsh-run-scripts.tgz` 附在 GitHub Release 上，作为不依赖 registry 的备选：
 
 ```sh
 dsh plugin --profile <profile> add https://github.com/mentu420/dsh-run-scripts/releases/latest/download/dsh-run-scripts.tgz
-```
-
-需要可复现的安装时，写明确版本而不是 `latest`：
-
-```sh
-dsh plugin --profile <profile> add https://github.com/mentu420/dsh-run-scripts/releases/download/v0.1.0/dsh-run-scripts-0.1.0.tgz
 ```
 
 如果通过 npx 启动 harness，在同一条命令前加 `npx @deepseek-ai/dsh`。Desktop 自己管理 profile：在 **插件** → **添加插件** 里粘贴同一个 URL，或完全退出应用后用 `--profile desktop` 运行 CLI——装进 `web` profile 的包不会出现在 Desktop 应用里。
@@ -60,11 +66,9 @@ dsh plugin --profile <profile> add https://github.com/mentu420/dsh-run-scripts/r
       name: dsh-run-scripts
 ```
 
-`dsh plugin add dsh-run-scripts` 要等包发布到 npm 之后才能解析；在那之前，tarball 或 checkout 就是安装路径。
-
 ### 升级与移除
 
-目前没有可更新所依据的 registry 版本：换版本就是装下一个 release 的 URL；移除用 `dsh plugin --profile <profile> remove dsh-run-scripts`。在 **插件** 页把本 bundle 关掉只会取消选择配置层，包仍然装着。
+升级用 `dsh plugin --profile <profile> add dsh-run-scripts@<version>`（或插件管理器里的更新操作）；tarball 安装改为安装下一个 release 的 URL；移除用 `dsh plugin --profile <profile> remove dsh-run-scripts`。在 **插件** 页把本 bundle 关掉只会取消选择配置层，包仍然装着。
 
 ### 兼容性
 
